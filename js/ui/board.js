@@ -73,6 +73,18 @@ export function drawPath(ctx, cs, W, cells, { color = COLORS.purple, width = 3, 
   ctx.restore();
 }
 
+/** Small text label above a cell, kept inside the board. */
+export function drawTag(ctx, cs, W, cell, text, size) {
+  const [cx, cy] = cellCenter(cs, W, cell);
+  ctx.save();
+  ctx.font = `600 ${Math.max(11, Math.round(cs * 0.26))}px Heebo, system-ui, sans-serif`;
+  const w = ctx.measureText(text).width + 12, hgt = Math.max(17, cs * 0.4);
+  const x = Math.min(Math.max(2, cx - w / 2), size - w - 2), y = cy - cs * 0.6 - hgt < 2 ? cy + cs * 0.6 : cy - cs * 0.6 - hgt;
+  ctx.fillStyle = 'rgba(10,11,18,0.9)'; rr(ctx, x, y, w, hgt, 5); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x + w / 2, y + hgt / 2);
+  ctx.restore();
+}
+
 export function highlightCells(ctx, cs, W, cells, color, alpha = 0.22, inset = 2) {
   ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = color;
   for (const c of cells) { rr(ctx, (c % W) * cs + inset, Math.floor(c / W) * cs + inset, cs - inset * 2, cs - inset * 2, cs * 0.15); ctx.fill(); }
