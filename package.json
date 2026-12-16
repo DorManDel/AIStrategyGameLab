@@ -1,0 +1,7 @@
+{
+  "name": "ai-strategy-game-lab",
+  "private": true,
+  "type": "module",
+  "description": "Educational browser sandbox for the AI Strategy Game project (no build step, no dependencies).",
+  "scripts": { "test": "node --test tests/*.test.js" }
+}

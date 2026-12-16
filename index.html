@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AI Strategy Game Lab</title>
+  <meta name="description" content="Interactive educational sandbox for a turn-based strategy game with A* pathfinding and a Reinforcement Learning agent design.">
+  <meta name="theme-color" content="#07080d">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="brand">
+      <div class="brand-mark"><svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z M12 3v18M4 7.5l16 9M20 7.5l-16 9" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+      <span class="bt">AI Strategy Game Lab</span><small>prototype</small>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections" id="tabs"></nav>
+    <div class="nav-right">
+      <span class="badge purple" data-tip="Team selection for detailed design, pending lecturer approval">M5 + M6 selected</span>
+      <span class="badge warn" data-tip="Educational web prototype. It does not replace the official Python / Pygame / Gymnasium implementation.">Educational prototype</span>
+    </div>
+  </header>
+  <main>
+    <section class="view" id="view-playground" data-view="playground" aria-label="Playground"></section>
+    <section class="view" id="view-pathfinding" data-view="pathfinding" aria-label="Pathfinding Lab"></section>
+    <section class="view" id="view-ai" data-view="ai" aria-label="AI Lab"></section>
+    <section class="view" id="view-rules" data-view="rules" aria-label="Game Rules"></section>
+    <section class="view" id="view-architecture" data-view="architecture" aria-label="Architecture"></section>
+    <section class="view" id="view-experiments" data-view="experiments" aria-label="Experiments"></section>
+  </main>
+  <noscript><p style="padding:20px">This prototype needs JavaScript (ES modules).</p></noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
