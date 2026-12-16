@@ -450,3 +450,156 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 @media (max-width: 1200px) { .nav-right { display: none; } .brand small { display: none; } }
 @media (max-width: 1060px) { .brand .bt { display: none; } }
 .player-card .pname { white-space: nowrap; flex-wrap: wrap; }
+
+/* =====================================================================
+   Playground v2 — HUD · coach · board · side panel (dock first)
+   ===================================================================== */
+.c-blue { color: var(--blue); } .c-red { color: var(--red); } .c-gold { color: var(--gold); }
+.pg2 {
+  display: grid; gap: 10px var(--gap);
+  grid-template-columns: minmax(0, 1fr) 350px;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "hud side" "coach side" "board side";
+  height: calc(100dvh - var(--nav-h) - 2 * var(--gap));
+  min-height: 520px; max-width: 1760px; margin: 0 auto;
+}
+.pg2 .hud { grid-area: hud; }
+.pg2 .coach { grid-area: coach; }
+.pg2 .pg-board { grid-area: board; min-height: 0; }
+.pg2 .pg-side { grid-area: side; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding-right: 2px; }
+.pg2 .pg-side > * { flex-shrink: 0; }
+
+/* HUD */
+.hud { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 10px; align-items: stretch; padding: 8px; }
+.hud-p { position: relative; padding: 7px 10px 8px 13px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); min-width: 0; }
+.hud-p::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--c); }
+.hud-p.active { border-color: color-mix(in srgb, var(--c) 55%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--c) 22%, transparent); }
+.hud-name { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; overflow: hidden; }
+.hud-name .dot { width: 8px; height: 8px; border-radius: 3px; background: var(--c); flex: none; }
+.hud-stats { display: flex; gap: 12px; margin-top: 3px; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; flex-wrap: wrap; }
+.hud-stats span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.hud-stats svg { width: 14px; height: 14px; color: var(--text-3); }
+.hud-stats .g { color: var(--gold); } .hud-stats .g svg { color: var(--gold); }
+.hud-stats .inc { font-style: normal; font-size: 11px; font-weight: 500; color: var(--green); margin-left: 1px; }
+.hpbar.mini { height: 4px; margin-top: 6px; } .hpbar.mini > i { background: var(--c); }
+.hud-turn { text-align: center; padding: 6px 12px; min-width: 104px; display: grid; align-content: center; gap: 2px; }
+.hud-turn .tb { font-size: 13px; } .hud-turn .tb b { font-size: 18px; margin: 0 2px; }
+.hud-turn .phase-pills { margin: 2px 0; }
+.hud-btns { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
+
+/* Coach line */
+.coach { display: flex; align-items: center; gap: 10px; padding: 9px 12px; font-size: 13.5px; line-height: 1.4; border-left: 3px solid var(--purple); flex-wrap: wrap; }
+.coach .coach-t { flex: 1 1 260px; min-width: 0; color: var(--text); }
+.coach .coach-ic svg { width: 18px; height: 18px; color: var(--purple); display: block; }
+.coach.tone-warn { border-left-color: var(--red); } .coach.tone-warn .coach-ic svg { color: var(--red); }
+.coach.tone-go { border-left-color: var(--green); } .coach.tone-go .coach-ic svg { color: var(--green); }
+.coach.tone-wait { border-left-color: var(--text-3); } .coach.tone-wait .coach-t { color: var(--text-2); }
+.coach.tone-ok { border-left-color: var(--gold); }
+
+/* Dock: order slots, build/train, End Phase */
+.dock-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.dock-head svg { width: 13px; height: 13px; vertical-align: -2px; }
+.slots { display: grid; gap: 5px; }
+.slot { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; font-size: 12.5px; min-height: 34px; }
+.slot .sn { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.slot .st { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot.used { background: var(--purple-bg); border: 1px solid rgba(167,139,250,.4); }
+.slot.used .sn { background: var(--purple-2); color: #fff; }
+.slot.free { border: 1px dashed var(--border-hi); color: var(--text-3); }
+.slot.free .sn { background: rgba(255,255,255,.06); }
+.slot-x { border: 0; background: rgba(255,255,255,.08); border-radius: 7px; width: 26px; height: 26px; display: grid; place-items: center; cursor: pointer; color: var(--text-2); }
+.slot-x:hover { background: var(--red-bg); color: var(--red); }
+.slot-x svg { width: 13px; height: 13px; }
+.cmd-grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.btn.cmd { justify-content: flex-start; gap: 6px; padding: 8px 10px; }
+.btn.cmd .cc { color: var(--gold); font-weight: 600; font-size: 12px; }
+.btn.cmd .kbd { margin-left: auto; }
+.btn.cmd[aria-disabled="true"] { opacity: .42; cursor: help; }
+.btn.end { padding: 11px 14px; font-size: 14px; }
+.btn.end .kbd { color: #e9e2ff; border-color: rgba(255,255,255,.35); }
+.btn.end.pulse { animation: endpulse 1.6s ease-in-out infinite; }
+@keyframes endpulse { 0%, 100% { box-shadow: 0 4px 18px rgba(139,92,246,.35); } 50% { box-shadow: 0 0 0 4px rgba(52,211,153,.35), 0 4px 24px rgba(139,92,246,.55); } }
+
+.quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.quick .btn b { color: var(--text); margin-left: 2px; }
+.recap { display: grid; gap: 4px; font-size: 12.5px; }
+.recap .ri { display: grid; grid-template-columns: 16px 1fr; gap: 8px; color: var(--text-2); align-items: start; }
+.recap .ri svg { width: 14px; height: 14px; margin-top: 2px; color: var(--text-3); }
+.recap .ri.p0 { color: #cfe3ff; } .recap .ri.p1 { color: #ffd6d6; }
+.legend-list { display: grid; gap: 6px; font-size: 12px; color: var(--text-2); }
+.legend-list span { display: flex; align-items: center; gap: 8px; }
+.legend-list i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; }
+details.log summary svg { color: var(--purple); }
+
+/* Setup sheet and tutorial */
+dialog.sheet { border: 1px solid var(--border-hi); color: var(--text); padding: 16px; width: min(420px, calc(100vw - 24px)); background: rgba(18,20,32,0.96); }
+dialog.sheet::backdrop { background: rgba(4,5,10,.6); backdrop-filter: blur(4px); }
+.tut { position: fixed; inset: 0; z-index: 120; display: none; place-items: center; background: rgba(4,5,10,.62); backdrop-filter: blur(5px); padding: 16px; }
+.tut.show { display: grid; }
+.tut-card { max-width: 440px; width: 100%; padding: 22px 22px 16px; background: rgba(18,20,32,0.97); }
+.tut-card h2 { font-size: 20px; margin: 4px 0 8px; }
+.tut-card p { color: var(--text-2); font-size: 14px; line-height: 1.55; }
+.tut-card b { color: var(--text); }
+.tut-ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--purple-bg); color: var(--purple); margin-bottom: 10px; }
+.tut-ic svg { width: 24px; height: 24px; }
+.tut-dots { display: flex; gap: 6px; margin: 6px 0 14px; }
+.tut-dots i { width: 22px; height: 4px; border-radius: 999px; background: rgba(255,255,255,.12); }
+.tut-dots i.on { background: var(--purple-2); }
+
+/* Ultrawide */
+@media (min-width: 1900px) { .pg2 { grid-template-columns: minmax(0, 1fr) 400px; max-width: 2000px; } }
+
+/* Tablet landscape / small laptops */
+@media (max-width: 1260px) and (min-width: 861px) and (orientation: landscape) {
+  .pg2 { grid-template-columns: minmax(0, 1fr) 310px; }
+  .hud-stats { gap: 9px; font-size: 13px; }
+}
+
+/* Phones and portrait tablets: one column, controls fixed at the bottom */
+@media (max-width: 860px), (orientation: portrait) and (max-width: 1100px) {
+  .pg2 {
+    display: flex; flex-direction: column; height: auto; min-height: 0; gap: 8px;
+    padding-bottom: calc(var(--dock-h, 190px) + 12px);
+  }
+  .pg2 .pg-board { order: 0; }
+  .pg2 .board-wrap { container-type: normal; display: block; }
+  .pg2 .board-frame { width: min(100%, calc(100dvh - var(--nav-h) - 330px)); min-width: min(100%, 300px); height: auto; aspect-ratio: 1; margin: 0 auto; }
+  .pg2 .pg-side { overflow: visible; padding: 0; }
+  .pg-dock {
+    position: fixed; left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 60;
+    padding: 10px; gap: 7px; background: rgba(16,18,29,0.94); box-shadow: 0 -8px 30px rgba(0,0,0,.45);
+    max-width: 760px; margin: 0 auto;
+  }
+  .pg-dock .dock-head { display: none; }
+  .pg-dock .slots { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .pg-dock .slot { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px; padding: 4px 5px; min-height: 30px; font-size: 11px; }
+  .pg-dock .slot .sn { width: 17px; height: 17px; font-size: 10px; }
+  .pg-dock .slot-x { width: 22px; height: 22px; }
+  .pg-dock .cmd-grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+  .pg-dock .btn.cmd { flex-direction: column; gap: 1px; padding: 6px 2px; font-size: 11px; }
+  .pg-dock .btn.cmd .kbd { display: none; }
+  .pg-dock .btn.cmd svg { width: 17px; height: 17px; }
+  .pg-dock .notice { padding: 6px 9px; font-size: 12px; }
+  .pg-dock .btn.end { padding: 10px; }
+  .pg-dock .btn.end .kbd { display: none; }
+  .hud { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; padding: 6px; gap: 5px; }
+  .hud-btns { gap: 4px; }
+  .hud-btns .btn.icon { padding: 4px; border-radius: 8px; }
+  .hud-p { padding: 5px 7px 6px 10px; }
+  .hud-stats { gap: 7px; font-size: 12.5px; }
+  .hud-stats svg { width: 12px; height: 12px; }
+  .hud-name .tiny { display: none; }
+  .hud-turn { min-width: 74px; padding: 4px 6px; }
+  .hud-turn .tb b { font-size: 15px; }
+  .hide-xs { display: none !important; }
+  .coach { font-size: 13px; padding: 8px 10px; }
+  .coach .btn { margin-left: auto; }
+}
+/* Tablet portrait: room for a slightly larger dock */
+@media (orientation: portrait) and (min-width: 600px) and (max-width: 1100px) {
+  .pg2 .board-frame { width: min(100%, calc(100dvh - var(--nav-h) - 360px)); }
+  .pg-dock .slot { font-size: 12px; }
+  .hud-stats { font-size: 14px; gap: 10px; }
+  .hide-xs { display: inline-flex !important; }
+}
+.hud-name b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

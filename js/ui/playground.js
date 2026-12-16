@@ -1,32 +1,46 @@
 // Playground view: playable turn-based prototype (UI layer only; rules live in js/core).
+//
+// Layout (all screen sizes): status bar (HUD) · next-step hint · board · side panel.
+// The side panel's first card (the dock: 3 order slots, build/train, End Phase) becomes a fixed
+// bottom bar on phones and portrait tablets, so the board and the controls are always visible together.
 
 import { makeConfig, ACTIONS, REASONS } from '../config.js';
 import {
   createMatch, endPhase, issueCommand, entityAt, entityById, own, baseOf, isUnit, isStructure, label,
-  commandsLeft, commandLimit, score, countKind, pathGrid, occupancy, isStandable, isFree, attackCells,
-  nearestReachable, fmtCell, opponent, checkBuild,
+  commandsLeft, commandLimit, score, countKind, pathGrid, isFree, attackCells,
+  nearestReachable, fmtCell, opponent, checkBuild, cloneState,
 } from '../core/game.js';
 import { T } from '../core/map.js';
 import { astar, distanceField, neighbours, manhattan } from '../pathfinding/astar.js';
 import { applyStrategicAction } from '../ai/actions.js';
 import { POLICIES } from '../policies/scripted.js';
-import { drawTerrain, drawEntity, drawPath, drawTag, highlightCells, outlineCell, drawCombat } from './board.js';
-import { $, $$, h, icon, esc, fitCanvas, COLORS } from './dom.js';
+import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
+import { $, $$, icon, esc, fitCanvas, COLORS } from './dom.js';
 
 const KIND_ICON = { worker: 'worker', soldier: 'soldier', base: 'base', barracks: 'barracks', tower: 'tower' };
 const KIND_NAME = { worker: 'Worker', soldier: 'Soldier', base: 'Base', barracks: 'Barracks', tower: 'Tower' };
 const REASON_TEXT = {
   NOT_ENOUGH_GOLD: 'Not enough Gold', NO_FREE_CELL: 'No free cell', NO_ROUTE: 'No route', OUT_OF_RANGE: 'Out of range',
-  BUDGET_USED_UP: 'Command budget used up', LIMIT_REACHED: 'Limit reached', NOT_YOUR_PHASE: 'Not your phase', INVALID_TARGET: 'Invalid target',
+  BUDGET_USED_UP: 'All 3 orders used', LIMIT_REACHED: 'Limit reached', NOT_YOUR_PHASE: 'Not your phase', INVALID_TARGET: 'Invalid target',
 };
+const TUTORIAL_KEY = 'asgl.tutorial.v2';
+
+const TUTORIAL = [
+  ['flag', 'Goal', 'You are <b class="c-blue">blue</b>, top-left. Destroy the <b class="c-red">red Base (B)</b> in the opposite corner. If nobody does it within 200 turns, the higher score wins.'],
+  ['clock', 'Your phase, then theirs', 'Each turn you act first, then the opponent. In your phase you plan orders; <b>nothing moves until you press End Phase</b>. Then units walk up to 3 cells, fight, and the opponent takes its phase.'],
+  ['cpu', '3 orders per phase', 'Each order costs 1 of your 3 slots: move, attack, harvest, build or train. Orders <b>keep running on later turns for free</b> — a Worker sent to Gold keeps harvesting, a unit keeps walking its route. Spend orders only on changes. A group of selected units counts as one order. Every order can be undone until End Phase.'],
+  ['gold', 'Economy', 'Workers next to a <b class="c-gold">Gold node</b> earn 10 Gold per phase (max 2 per node). A pulsing ring marks an <b>idle</b> Worker — give it something to do. Train more Workers at the Base (50).'],
+  ['barracks', 'Build, train, attack', 'Press <b>Barracks 150</b>, then tap a green cell: the nearest Worker walks there and builds it. When it is ready, train <b>Soldiers 80</b>. Select Soldiers (the “All Soldiers” button selects them as a group) and tap the red Base to attack. <b>Towers 120</b> shoot enemies within 3 cells.'],
+];
 
 export function initPlayground(root, app) {
   root.innerHTML = template();
   const canvas = $('#pg-canvas', root);
   const ui = {
-    sel: [], mode: 'auto', hover: -1, touchPreview: -1, notice: null,
+    sel: [], mode: 'auto', hover: -1, touchPreview: -1, notice: null, multi: false,
     anim: null, shots: [], shotT: 0, flash: [], flashT: 0, sites: new Set(), aiBusy: false, timer: null,
     running: false, lastAI: [null, null], showRoutes: true, pointerType: 'mouse',
+    phaseCmds: [], recap: null, recapFrom: 0, tutStep: -1,
   };
   app.pg = ui;
 
@@ -37,7 +51,7 @@ export function initPlayground(root, app) {
     const cfg = makeConfig({ dynamicObstacles: { enabled: st.dynamic } });
     app.match = createMatch(cfg, st.seed, { controllers: st.spectator ? ['ai', 'ai'] : ['human', 'ai'] });
     app.policies = [st.spectator ? st.p1policy : null, st.opponent];
-    ui.sel = []; ui.mode = 'auto'; ui.notice = null; ui.lastAI = [null, null]; ui.anim = null; ui.shots = []; ui.flash = [];
+    Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null, multi: false });
     app.bus.emit('match', app.match);
     if (st.spectator) { ui.running = true; scheduleAI(500); }
     refresh();
@@ -45,15 +59,11 @@ export function initPlayground(root, app) {
 
   function snapshot() {
     const s = app.match;
-    return {
-      ents: new Map(s.entities.map(e => [e.id, { ...e, route: e.route.slice() }])),
-      mapChanges: s.mapChanges.length,
-    };
+    return { ents: new Map(s.entities.map(e => [e.id, { ...e, route: e.route.slice() }])), mapChanges: s.mapChanges.length };
   }
 
   function afterPhase(snap) {
     const s = app.match;
-    // traversed paths for tweening
     const paths = new Map();
     for (const e of s.entities) {
       const prev = snap.ents.get(e.id);
@@ -66,11 +76,7 @@ export function initPlayground(root, app) {
     const born = new Set(s.entities.filter(e => !snap.ents.has(e.id)).map(e => e.id));
     ui.anim = { paths, dead, born, t0: performance.now(), dur: app.settings.spectator ? Math.min(380, speedDelay()) : 700 };
     ui.shots = s.lastCombat.slice(); ui.shotT = performance.now();
-    if (s.mapChanges.length > snap.mapChanges) {
-      const rec = s.mapChanges[s.mapChanges.length - 1];
-      ui.flash = rec.toggled; ui.flashT = performance.now();
-    }
-    // drop selections of destroyed entities
+    if (s.mapChanges.length > snap.mapChanges) { ui.flash = s.mapChanges[s.mapChanges.length - 1].toggled; ui.flashT = performance.now(); }
     ui.sel = ui.sel.filter(id => entityById(s, id));
     animate();
     refresh();
@@ -81,8 +87,9 @@ export function initPlayground(root, app) {
     const s = app.match;
     if (!s || s.result || ui.aiBusy || s.players[s.active].controller !== 'human') return;
     const snap = snapshot();
+    ui.recapFrom = s.events.length;
     endPhase(s);
-    ui.notice = null; ui.mode = 'auto';
+    Object.assign(ui, { notice: null, mode: 'auto', phaseCmds: [], sel: [], touchPreview: -1 });
     afterPhase(snap);
     if (!s.result && s.players[s.active].controller === 'ai') scheduleAI(900);
   }
@@ -95,10 +102,8 @@ export function initPlayground(root, app) {
 
   function aiTurn() {
     const s = app.match;
-    if (!s || s.result) { ui.aiBusy = false; refresh(); return; }
-    if (s.players[s.active].controller !== 'ai') { ui.aiBusy = false; refresh(); return; }
-    const p = s.active;
-    const policyId = app.policies[p];
+    if (!s || s.result || s.players[s.active].controller !== 'ai') { ui.aiBusy = false; refresh(); return; }
+    const p = s.active, policyId = app.policies[p];
     const snap = snapshot();
     const action = POLICIES[policyId].choose(s, p);
     const res = applyStrategicAction(s, action, 'deploy');
@@ -106,6 +111,7 @@ export function initPlayground(root, app) {
     app.bus.emit('decision', { player: p, ...ui.lastAI[p] });
     endPhase(s);
     ui.aiBusy = false;
+    if (!app.settings.spectator) buildRecap(s, p);
     afterPhase(snap);
     if (s.result) return;
     if (app.settings.spectator) { if (ui.running) scheduleAI(speedDelay()); }
@@ -114,8 +120,14 @@ export function initPlayground(root, app) {
 
   function speedDelay() { return [900, 520, 260, 110, 30][app.settings.speed] ?? 260; }
 
+  /** What happened between the end of your phase and now (your movement + combat, the opponent's phase). */
+  function buildRecap(s, p) {
+    const evs = s.events.slice(ui.recapFrom).filter(e => !['command', 'reject'].includes(e.type));
+    const lost = evs.filter(e => e.type === 'combat' && /destroyed P1 /.test(e.text)).length;
+    ui.recap = { turn: s.turn, action: ui.lastAI[p] ? ACTIONS[ui.lastAI[p].executed] : null, policy: POLICIES[app.policies[p]].name, evs, lost };
+  }
 
-  // ------------------------------------------------------------------ geometry
+  // ------------------------------------------------------------------ helpers
   function cellFromEvent(ev) {
     const s = app.match, r = canvas.getBoundingClientRect();
     const x = Math.floor((ev.clientX - r.left) / r.width * s.map.width);
@@ -123,7 +135,6 @@ export function initPlayground(root, app) {
     if (x < 0 || y < 0 || x >= s.map.width || y >= s.map.height) return -1;
     return y * s.map.width + x;
   }
-
   const humanSide = () => (app.settings.spectator ? -1 : 0);
   const canCommand = () => {
     const s = app.match;
@@ -132,19 +143,60 @@ export function initPlayground(root, app) {
   const selEntities = () => ui.sel.map(id => entityById(app.match, id)).filter(Boolean);
   const selUnits = () => selEntities().filter(e => isUnit(e) && e.owner === humanSide());
 
-  // ------------------------------------------------------------------ commands
-  function command(cmd) {
+  /** What a unit is doing right now, for the board badge and the panels. */
+  function unitStatus(s, u) {
+    if (!isUnit(u)) return null;
+    const o = u.order;
+    if (o) return { move: 'move', harvest: 'harvest', build: 'build', attack: 'attack', defend: 'defend', retreat: 'retreat' }[o.type];
+    if (u.kind === 'worker') {
+      const near = [u.cell, ...neighbours(u.cell, s.map.width, s.map.height)].some(c => s.map.terrain[c] === T.RESOURCE && s.map.gold[c] > 0);
+      return near ? 'harvest' : 'idle';
+    }
+    return null;
+  }
+  const idleWorkers = s => own(s, humanSide(), 'worker').filter(w => unitStatus(s, w) === 'idle').sort((a, b) => a.id - b.id);
+
+  // ------------------------------------------------------------------ commands (with undo)
+  function command(cmd, { quiet = false } = {}) {
     const s = app.match;
+    const before = cloneState(s);
     const res = issueCommand(s, s.active, cmd);
-    ui.notice = res.ok ? { ok: true, text: res.text } : { ok: false, reason: res.reason, text: res.detail };
+    if (res.ok) ui.phaseCmds.push({ cmd, text: shortText(s, cmd), before });
+    if (!quiet) ui.notice = res.ok ? { ok: true, text: res.text } : { ok: false, reason: res.reason, text: res.detail };
     ui.touchPreview = -1;
-    // Deselect after an accepted order, so that the next click cannot replace it by accident.
-    if (res.ok && cmd.type !== 'train') { ui.mode = 'auto'; ui.sel = []; }
-    refresh();
+    if (res.ok && cmd.type !== 'train') { ui.mode = 'auto'; ui.sel = []; ui.multi = false; }
+    if (!quiet) refresh();
     return res;
   }
 
-  /** Workers for a build order: the selected ones, else the idle ones, else the harvesting ones. */
+  function shortText(s, cmd) {
+    const n = (cmd.unitIds || [cmd.unitId]).filter(Boolean);
+    const who = n.length > 1 ? `${n.length} units` : n.length ? `${KIND_NAME[entityById(s, n[0])?.kind] || 'Unit'} #${n[0]}` : '';
+    switch (cmd.type) {
+      case 'move': return `Move ${who} → ${fmtCell(s, cmd.dest)}`;
+      case 'attack': { const t = entityById(s, cmd.targetId); return `${who} attack ${t ? KIND_NAME[t.kind] : 'target'}`; }
+      case 'gather': return `${who} harvest ${fmtCell(s, cmd.node)}`;
+      case 'build': return `Build ${KIND_NAME[cmd.structure]} at ${fmtCell(s, cmd.site)}`;
+      case 'train': { const st = entityById(s, cmd.structureId); return `Train ${st?.kind === 'base' ? 'Worker' : 'Soldier'}`; }
+    }
+    return cmd.type;
+  }
+
+  /** Undo order k: restore the state from before it, then re-issue the later orders. */
+  function undo(k) {
+    if (!canCommand() || !ui.phaseCmds[k]) return;
+    const later = ui.phaseCmds.slice(k + 1);
+    app.match = ui.phaseCmds[k].before;
+    ui.phaseCmds = ui.phaseCmds.slice(0, k);
+    const failed = later.filter(x => !command(x.cmd, { quiet: true }).ok);
+    ui.notice = failed.length
+      ? { ok: false, reason: REASONS.INVALID_TARGET, text: `Undone. ${failed.length} later order(s) could not be re-applied and were dropped.` }
+      : { ok: true, text: 'Order undone; its Gold is back.' };
+    ui.sel = []; ui.mode = 'auto';
+    app.bus.emit('match', app.match);
+    refresh();
+  }
+
   function builderCandidates() {
     const s = app.match, sel = selUnits().filter(u => u.kind === 'worker');
     if (sel.length) return sel;
@@ -158,7 +210,6 @@ export function initPlayground(root, app) {
     ok.sort((a, b) => a.c.route.length - b.c.route.length || a.w.id - b.w.id);
     return ok[0]?.w || null;
   }
-  /** All valid build sites of the current mode, recomputed on refresh (empty outside build mode). */
   function updateSites() {
     ui.sites = new Set();
     if (!ui.mode.startsWith('build') || !canCommand()) return;
@@ -174,54 +225,52 @@ export function initPlayground(root, app) {
     if (!st) { ui.notice = { ok: false, reason: REASONS.INVALID_TARGET, text: 'Build a Barracks first.' }; refresh(); return; }
     command({ type: 'train', structureId: st.id });
   }
+  function selectGroup(which) {
+    const s = app.match, me = humanSide();
+    const list = which === 'idle' ? idleWorkers(s) : own(s, me, which === 'workers' ? 'worker' : 'soldier');
+    ui.sel = list.map(u => u.id); ui.mode = 'auto'; ui.notice = null;
+    if (!list.length) ui.notice = { info: true, text: which === 'soldiers' ? 'You have no Soldiers yet. Build a Barracks, then train Soldiers.' : which === 'idle' ? 'No idle Workers: all of them are busy.' : 'No such units.' };
+    refresh();
+  }
 
   function onClick(ev) {
     const s = app.match; if (!s) return;
     const cell = cellFromEvent(ev); if (cell < 0) return;
     const e = entityAt(s, cell);
     const me = humanSide();
-    if (!canCommand()) {
-      ui.sel = e ? [e.id] : []; refresh(); return;   // inspection only
-    }
+    if (!canCommand()) { ui.sel = e ? [e.id] : []; refresh(); return; }   // inspection only
     if (ui.mode === 'build-barracks' || ui.mode === 'build-tower') {
       const kind = ui.mode === 'build-barracks' ? 'barracks' : 'tower';
-      const w = builderFor(kind, cell) || builderCandidates()[0];      // a rejected site reports its reason
+      const w = builderFor(kind, cell) || builderCandidates()[0];
       if (!w) { ui.mode = 'auto'; refresh(); return; }
       command({ type: 'build', unitId: w.id, structure: kind, site: cell });
       return;
     }
     if (e && e.owner === me) {
-      if ((ev.shiftKey || ev.ctrlKey || ev.metaKey) && isUnit(e)) {
-        ui.sel = ui.sel.includes(e.id) ? ui.sel.filter(x => x !== e.id) : [...ui.sel.filter(id => isUnit(entityById(s, id))), e.id];
-      } else ui.sel = ui.sel.length === 1 && ui.sel[0] === e.id ? [] : [e.id];   // click again to deselect
-      ui.mode = 'auto'; ui.touchPreview = -1; refresh(); return;
+      const add = (ev.shiftKey || ev.ctrlKey || ev.metaKey || ui.multi) && isUnit(e);
+      if (add) ui.sel = ui.sel.includes(e.id) ? ui.sel.filter(x => x !== e.id) : [...ui.sel.filter(id => isUnit(entityById(s, id))), e.id];
+      else ui.sel = ui.sel.length === 1 && ui.sel[0] === e.id ? [] : [e.id];
+      ui.mode = 'auto'; ui.touchPreview = -1; ui.notice = null; refresh(); return;
     }
     const units = selUnits();
     if (!units.length) { ui.sel = e ? [e.id] : []; refresh(); return; }
-    // touch: first tap previews the route, second tap confirms
     if (ui.pointerType === 'touch' && ui.touchPreview !== cell) { ui.touchPreview = cell; ui.hover = cell; refresh(); return; }
     if (e && e.owner !== me) { command({ type: 'attack', unitIds: units.map(u => u.id), targetId: e.id }); return; }
-    if (ui.mode === 'attack') { ui.notice = { ok: false, reason: REASONS.INVALID_TARGET, text: 'Click an enemy unit or structure to attack.' }; refresh(); return; }
     const workers = units.filter(u => u.kind === 'worker');
-    if (s.map.terrain[cell] === T.RESOURCE && workers.length && ui.mode !== 'move') {
-      command({ type: 'gather', unitIds: workers.map(u => u.id), node: cell }); return;
-    }
+    if (s.map.terrain[cell] === T.RESOURCE && workers.length) { command({ type: 'gather', unitIds: workers.map(u => u.id), node: cell }); return; }
     command({ type: 'move', unitIds: units.map(u => u.id), dest: cell });
   }
 
   // ------------------------------------------------------------------ preview
   function previewFor(cell) {
     const s = app.match, units = selUnits();
-    if (!units.length || cell < 0 || !canCommand()) return null;
-    const u = units[0];
-    const grid = pathGrid(s);
-    if (ui.mode.startsWith('build')) return null;
-    const e = entityAt(s, cell);
+    if (!units.length || cell < 0 || !canCommand() || ui.mode.startsWith('build')) return null;
+    const u = units[0], grid = pathGrid(s), e = entityAt(s, cell);
     let goal = cell, kind = 'move';
     if (e && e.owner !== u.owner) {
       kind = 'attack';
       goal = manhattan(u.cell, e.cell, s.map.width) <= 1 ? u.cell : nearestReachable(s, u.cell, attackCells(s, e, 1), { selfId: u.id, grid });
-    } else if (s.map.terrain[cell] === T.RESOURCE && u.kind === 'worker' && ui.mode !== 'move') {
+    } else if (s.map.terrain[cell] === T.RESOURCE && u.kind === 'worker') {
       kind = 'gather';
       goal = manhattan(u.cell, cell, s.map.width) <= 1 ? u.cell : nearestReachable(s, u.cell, [cell, ...neighbours(cell, s.map.width, s.map.height)], { selfId: u.id, grid });
     } else if (s.map.terrain[cell] === T.OBSTACLE || (e && isStructure(e))) return { blocked: true, cell };
@@ -231,6 +280,21 @@ export function initPlayground(root, app) {
     return { path: r.path, cost: r.cost, kind, cell, move: s.cfg.units[u.kind].move };
   }
 
+  /** Text for the board hover tooltip. */
+  function describeCell(s, cell) {
+    if (cell < 0) return '';
+    const e = entityAt(s, cell);
+    if (e) {
+      const st = isUnit(e) ? unitStatus(s, e) : null;
+      const status = isUnit(e) ? (e.order ? describeOrder(s, e) : st === 'harvest' ? 'harvesting' : st === 'idle' ? 'idle — needs an order' : 'waiting')
+        : e.building ? 'under construction (ready next phase)' : e.training ? `training ${e.training}` : '';
+      return `${e.owner === humanSide() ? 'Your' : `Player ${e.owner + 1}`} ${KIND_NAME[e.kind]} #${e.id}\nHP ${e.hp}/${e.maxHp}${status ? '\n' + status : ''}`;
+    }
+    if (s.map.terrain[cell] === T.RESOURCE) return `Gold node: ${s.map.gold[cell]} Gold left\nWorkers on or next to it earn 10 Gold per phase (max 2).`;
+    if (s.map.terrain[cell] === T.OBSTACLE) return 'Obstacle';
+    return '';
+  }
+
   // ------------------------------------------------------------------ rendering
   let raf = 0;
   function animate() {
@@ -238,76 +302,79 @@ export function initPlayground(root, app) {
     const loop = () => {
       draw();
       const now = performance.now();
-      const busy = (ui.anim && now - ui.anim.t0 < ui.anim.dur) || now - ui.shotT < 700 || now - ui.flashT < 1600;
-      if (busy) raf = requestAnimationFrame(loop);
+      if ((ui.anim && now - ui.anim.t0 < ui.anim.dur) || now - ui.shotT < 700 || now - ui.flashT < 1600) raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
   }
+  // slow redraw for the pulsing idle rings
+  setInterval(() => { if (app.view === 'playground' && !document.hidden && app.match && idleWorkers(app.match).length) draw(); }, 140);
 
   function draw() {
     const s = app.match; if (!s) return;
     const { ctx, w } = fitCanvas(canvas);
-    const size = w, W = s.map.width, cs = size / W;
+    const size = w, W = s.map.width, cs = size / W, now = performance.now();
     drawTerrain(ctx, size, s.map, { goldPerNode: s.cfg.map.goldPerNode });
-    const now = performance.now();
 
-    // map change flash
     if (ui.flash.length && now - ui.flashT < 1600) {
       const a = 1 - (now - ui.flashT) / 1600;
       for (const c of ui.flash) outlineCell(ctx, cs, W, c, `rgba(52,211,153,${a})`, 2.5);
     }
-    // reachable cells this phase for a single selected unit
     const units = selUnits();
-    if (canCommand() && units.length === 1 && (ui.mode === 'auto' || ui.mode === 'move')) {
+    if (canCommand() && units.length === 1 && ui.mode === 'auto') {
       const u = units[0];
       const d = distanceField(pathGrid(s, { avoidUnits: true, ignoreId: u.id }), [u.cell]);
       const cells = []; for (let i = 0; i < d.length; i++) if (d[i] > 0 && d[i] <= s.cfg.units[u.kind].move) cells.push(i);
       highlightCells(ctx, cs, W, cells, COLORS.green, 0.2, 3);
     }
-    // build site preview
-    if (canCommand() && ui.mode.startsWith('build')) highlightCells(ctx, cs, W, [...ui.sites], COLORS.green, 0.16, 3);
+    if (canCommand() && ui.mode.startsWith('build')) {
+      // every valid site is faint; sites close to your Base (where you usually want them) are brighter
+      const fromBase = distanceField(pathGrid(s), [baseOf(s, humanSide()).cell]);
+      const near = [...ui.sites].filter(c => fromBase[c] > 0 && fromBase[c] <= 4), far = [...ui.sites].filter(c => !near.includes(c));
+      highlightCells(ctx, cs, W, far, COLORS.green, 0.07, 3);
+      highlightCells(ctx, cs, W, near, COLORS.green, 0.3, 3);
+    }
     if (canCommand() && ui.mode.startsWith('build') && ui.hover >= 0) {
-      const kind = ui.mode === 'build-barracks' ? 'barracks' : 'tower';
       const ok = ui.sites.has(ui.hover);
       highlightCells(ctx, cs, W, [ui.hover], ok ? COLORS.green : '#f87171', 0.35);
       outlineCell(ctx, cs, W, ui.hover, ok ? COLORS.green : '#f87171', 2, [4, 3]);
-      if (kind === 'tower' && ok) {
+      if (ui.mode === 'build-tower' && ok) {
         const ring = []; for (let i = 0; i < W * W; i++) if (manhattan(i, ui.hover, W) <= 3 && i !== ui.hover) ring.push(i);
         highlightCells(ctx, cs, W, ring, COLORS.purple, 0.07, 4);
       }
     }
-    // existing routes
+    // highlight valid targets for the selected units
+    if (canCommand() && units.length) {
+      const enemies = s.entities.filter(e => e.owner !== humanSide());
+      for (const e of enemies) outlineCell(ctx, cs, W, e.cell, 'rgba(248,113,113,0.5)', 1.5, [3, 3]);
+      if (units.some(u => u.kind === 'worker')) for (let i = 0; i < W * W; i++) if (s.map.terrain[i] === T.RESOURCE) outlineCell(ctx, cs, W, i, 'rgba(245,196,81,0.6)', 1.5, [3, 3]);
+    }
     if (ui.showRoutes) {
       for (const e of s.entities) {
         if (!isUnit(e) || !e.route.length) continue;
         if (app.settings.spectator || e.owner === 0 || ui.sel.includes(e.id)) {
-          const col = e.replanned ? COLORS.green : COLORS.p[e.owner];
-          drawPath(ctx, cs, W, [e.cell, ...e.route], { color: col, width: 1.8, dash: [3, 4], alpha: ui.sel.includes(e.id) ? 0.95 : 0.45 });
+          drawPath(ctx, cs, W, [e.cell, ...e.route], { color: e.replanned ? COLORS.green : COLORS.p[e.owner], width: 1.8, dash: [3, 4], alpha: ui.sel.includes(e.id) ? 0.95 : 0.45 });
         }
       }
     }
-    // hover preview
     const pv = previewFor(ui.hover);
     if (pv) {
       if (pv.blocked) outlineCell(ctx, cs, W, pv.cell, '#f87171', 2, [3, 3]);
       else {
         const col = pv.kind === 'attack' ? '#f87171' : pv.kind === 'gather' ? COLORS.gold : COLORS.purple;
-        // bright: the part walked at the end of this phase; faint: later turns
         drawPath(ctx, cs, W, pv.path, { color: col, width: 3, alpha: 0.3, dots: true });
         drawPath(ctx, cs, W, pv.path.slice(0, pv.move + 1), { color: col, width: 4, alpha: 0.95, dots: true });
         outlineCell(ctx, cs, W, pv.cell, col, 2);
         const turns = Math.max(1, Math.ceil(pv.cost / pv.move)), verb = { move: 'Move', attack: 'Attack', gather: 'Harvest' }[pv.kind];
-        drawTag(ctx, cs, W, pv.cell, turns === 1 ? `${verb}: this turn` : `${verb}: ${turns} turns`, size);
+        const tap = ui.pointerType === 'touch' ? ' · tap again' : '';
+        drawTag(ctx, cs, W, pv.cell, (turns === 1 ? `${verb}: this turn` : `${verb}: ${turns} turns`) + tap, size);
       }
     } else if (ui.hover >= 0) outlineCell(ctx, cs, W, ui.hover, 'rgba(255,255,255,0.25)', 1.5);
 
-    // planned structures: a ghost on the site until the Worker arrives
     for (const w of s.entities) if (w.order?.type === 'build' && (w.owner === 0 || app.settings.spectator)) {
       const [x, y] = s.map.xy(w.order.site);
       drawEntity(ctx, cs, { kind: w.order.structure, owner: w.owner, hp: 1, maxHp: 1, building: true }, x, y);
     }
 
-    // entities with tweening
     const A = ui.anim, t = A ? Math.min(1, (now - A.t0) / A.dur) : 1, ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
     if (A && t < 1) for (const e of A.dead) { ctx.save(); ctx.globalAlpha = 1 - t; const [x, y] = s.map.xy(e.cell); drawEntity(ctx, cs, e, x, y); ctx.restore(); }
     const sorted = s.entities.slice().sort((a, b) => (isStructure(b) ? 1 : 0) - (isStructure(a) ? 1 : 0));
@@ -323,6 +390,7 @@ export function initPlayground(root, app) {
       if (A && t < 1 && A.born.has(e.id)) ctx.globalAlpha = t;
       drawEntity(ctx, cs, e, x, y, { selected: ui.sel.includes(e.id) });
       ctx.restore();
+      if (isUnit(e) && (e.owner === humanSide() || app.settings.spectator) && !(A && t < 1 && path)) drawStatus(ctx, cs, x, y, unitStatus(s, e), now);
     }
     if (now - ui.shotT < 700) drawCombat(ctx, cs, W, ui.shots, 1 - (now - ui.shotT) / 700);
   }
@@ -331,79 +399,153 @@ export function initPlayground(root, app) {
   function refresh() {
     const s = app.match; if (!s) return;
     updateSites();
-    renderPlayers(s); renderTurn(s); renderSelection(s); renderCommands(s); renderAI(s); renderLog(s); renderResult(s); renderBar(s);
+    renderHud(s); renderCoach(s); renderDock(s); renderSelection(s); renderRecap(s); renderAI(s); renderLog(s); renderResult(s); renderBanner(s);
     draw();
   }
 
-  function renderPlayers(s) {
-    for (const p of [0, 1]) {
-      const el = $(`#pg-p${p}`, root);
-      const pl = s.players[p], base = baseOf(s, p);
-      const ctrl = pl.controller === 'human' ? 'Human' : POLICIES[app.policies[p]]?.name || 'AI';
-      el.classList.toggle('active', s.active === p && !s.result);
-      el.innerHTML = `
-        <div class="pname"><span class="dot"></span>Player ${p + 1}
-          <span class="badge ${pl.controller === 'human' ? '' : 'purple'}" data-tip="${pl.controller === 'human' ? 'Human player: up to 3 commands per phase' : 'Scripted opponent (fixed rules, not a trained model): 1 strategic action per phase'}">${esc(ctrl)}${pl.controller === 'ai' ? ' · scripted' : ''}</span>
-          ${s.active === p && !s.result ? '<span class="badge green" style="margin-left:auto">Active</span>' : ''}</div>
-        <div class="stat-grid">
-          <div class="stat" data-tip="Gold balance"><span class="k">Gold</span><span class="v gold">${pl.gold}</span></div>
-          <div class="stat" data-tip="Gold harvested at the start of the last phase"><span class="k">Income</span><span class="v">+${pl.lastIncome}</span></div>
-          <div class="stat" data-tip="Score = Base HP + 0.5 × (unit value + structure value) + 0.02 × Gold (FR-GC-29)"><span class="k">Score</span><span class="v">${score(s, p).toFixed(0)}</span></div>
-          <div class="stat" data-tip="Workers (incl. training) / limit"><span class="k">Workers</span><span class="v">${countKind(s, p, 'worker')}<span class="dim small">/12</span></span></div>
-          <div class="stat" data-tip="Soldiers (incl. training) / limit"><span class="k">Soldiers</span><span class="v">${countKind(s, p, 'soldier')}<span class="dim small">/12</span></span></div>
-          <div class="stat" data-tip="Barracks (max 2) · Towers (max 3), including pending construction"><span class="k">K · T</span><span class="v">${countKind(s, p, 'barracks')} · ${countKind(s, p, 'tower')}</span></div>
+  function renderHud(s) {
+    const chip = p => {
+      const pl = s.players[p], base = baseOf(s, p), you = p === humanSide();
+      const name = you ? 'You' : pl.controller === 'human' ? `Player ${p + 1}` : POLICIES[app.policies[p]]?.name || 'AI';
+      const hp = base ? base.hp : 0;
+      return `<div class="hud-p ${s.active === p && !s.result ? 'active' : ''}" style="--c:${COLORS.p[p]}" data-tip="Player ${p + 1}${pl.controller === 'ai' ? ' · scripted opponent (fixed rules, not a trained model)' : ''}\nScore ${score(s, p).toFixed(0)} = Base HP + 0.5 × unit and structure value + 0.02 × Gold\nBarracks ${countKind(s, p, 'barracks')}/2 · Towers ${countKind(s, p, 'tower')}/3">
+        <div class="hud-name"><span class="dot"></span><b>${esc(name)}</b>${pl.controller === 'ai' ? '<span class="tiny dim">scripted</span>' : ''}</div>
+        <div class="hud-stats">
+          <span class="g" data-tip="Gold (income last phase: +${pl.lastIncome})">${icon('gold')}${pl.gold}<i class="inc">+${pl.lastIncome}</i></span>
+          <span data-tip="Workers (incl. queued) / 12">${icon('worker')}${countKind(s, p, 'worker')}</span>
+          <span data-tip="Soldiers (incl. queued) / 12">${icon('soldier')}${countKind(s, p, 'soldier')}</span>
+          <span class="hide-xs" data-tip="Barracks · Towers">${icon('barracks')}${countKind(s, p, 'barracks')}·${countKind(s, p, 'tower')}</span>
         </div>
-        <div class="row small" style="margin-top:8px;justify-content:space-between"><span class="dim">Base HP</span><span class="mono">${base ? base.hp : 0}/300</span></div>
-        <div class="hpbar"><i style="width:${(base ? base.hp : 0) / 3}%"></i></div>`;
-    }
-  }
-
-  function renderTurn(s) {
+        <div class="hpbar mini" data-tip="Base HP ${hp}/300"><i style="width:${hp / 3}%"></i></div>
+      </div>`;
+    };
     const N = s.cfg.dynamicObstacles.everyNTurns;
     const next = s.cfg.dynamicObstacles.enabled ? (N - (s.turn % N)) % N : null;
-    $('#pg-turn', root).innerHTML = `
-      <div class="row" style="justify-content:space-between;align-items:baseline">
-        <div class="turn-big">${s.turn}<small> / ${s.cfg.match.turnLimit}</small></div>
-        <span class="badge ${s.active ? 'red' : 'blue'}">Phase: Player ${s.active + 1}</span>
+    const phaseTxt = s.result ? 'Match over' : s.active === humanSide() ? 'Your phase' : `Player ${s.active + 1}'s phase`;
+    $('#pg-hud', root).innerHTML = `
+      ${chip(0)}
+      <div class="hud-turn" data-tip="A turn = your phase, then the opponent's phase.\nMap version v${s.map.version}${next !== null ? `\nEvery ${N}th turn up to 3 cells toggle (obstacles).` : ''}">
+        <div class="tb">Turn <b>${s.turn}</b><span class="dim">/${s.cfg.match.turnLimit}</span></div>
+        <div class="phase-pills"><span class="on p0"></span><span class="${s.active === 1 ? 'on p1' : ''}"></span></div>
+        <div class="tiny ${s.active === 0 ? 'c-blue' : 'c-red'}">${phaseTxt}</div>
+        ${next !== null ? `<div class="tiny dim hide-xs">map change ${next === 0 ? 'this turn' : `in ${next}`}</div>` : ''}
       </div>
-      <div class="phase-pills" data-tip="A turn has two phases: Player 1 acts, then Player 2. The turn counter increases after both."><span class="on p0"></span><span class="${s.active === 1 ? 'on p1' : ''}"></span></div>
-      <div class="row small" style="margin-top:8px;justify-content:space-between">
-        <span class="dim">Map change</span>
-        <span>${next === null ? '<span class="dim">off</span>' : next === 0 ? 'end of this turn' : `in ${next} turn${next > 1 ? 's' : ''}`}</span>
+      ${chip(1)}
+      <div class="hud-btns">
+        <button class="btn icon" id="pg-help" data-tip="How to play">${icon('info')}</button>
+        <button class="btn icon" id="pg-setup-btn" data-tip="Match setup: seed, opponent, spectator mode">${icon('grid')}</button>
+      </div>`;
+  }
+
+  /** The single most useful next step for a human, given the state. */
+  function coach(s) {
+    const me = humanSide();
+    if (s.result) return { tone: 'ok', text: 'The match is over. Start a new one from the result card or the setup button.' };
+    if (me < 0) return { tone: 'info', text: `Spectating: ${POLICIES[app.policies[0]].name} (blue) against ${POLICIES[app.policies[1]].name} (red). Both are scripted rule-based policies.`, spectator: true };
+    if (s.active !== me || ui.aiBusy) return { tone: 'wait', text: `${POLICIES[app.policies[s.active]]?.name || 'The opponent'} is playing its phase…` };
+    const left = commandsLeft(s, me);
+    if (ui.mode.startsWith('build')) return { tone: 'info', text: `Tap a <b>green</b> cell for the ${ui.mode === 'build-tower' ? 'Tower' : 'Barracks'}. The nearest Worker walks there and builds it. Esc or the button again cancels.` };
+    const units = selUnits();
+    if (units.length) {
+      const w = units.some(u => u.kind === 'worker');
+      const tap = ui.pointerType === 'touch' ? 'Tap a cell to preview, tap again to confirm' : 'Hover to preview the route, click to confirm';
+      return { tone: 'info', text: `${units.length > 1 ? `<b>${units.length} units</b> selected (one order for all)` : `<b>${KIND_NAME[units[0].kind]} #${units[0].id}</b> selected`}. ${tap}: an empty cell to move${w ? ', a <span class="c-gold">Gold node</span> to harvest' : ''}, a <span class="c-red">red</span> unit or building to attack.` };
+    }
+    if (left <= 0) return { tone: 'go', text: '<b>All 3 orders are planned.</b> Press <b>End Phase</b>: your units move and fight, then the opponent plays.' };
+    const pl = s.players[me], base = baseOf(s, me);
+    const threat = own(s, opponent(me), 'soldier').filter(e => manhattan(e.cell, base.cell, s.map.width) <= 5);
+    if (threat.length) return { tone: 'warn', text: `<b>${threat.length} enemy Soldier(s) near your Base!</b> Select your Soldiers and attack them, or build a Tower (120) close to the Base.`, act: own(s, me, 'soldier').length ? ['soldiers', 'Select all Soldiers'] : ['build-tower', 'Build a Tower'] };
+    const idle = idleWorkers(s);
+    if (idle.length) return { tone: 'info', text: `<b>${idle.length} idle Worker${idle.length > 1 ? 's' : ''}</b> (pulsing ring). Select and tap a <span class="c-gold">Gold node</span>: +10 Gold every phase, and it keeps harvesting on its own.`, act: ['idle', idle.length > 1 ? 'Select idle Workers' : 'Select idle Worker'] };
+    const barracks = own(s, me, 'barracks'), pendingK = countKind(s, me, 'barracks');
+    if (!pendingK && pl.gold >= s.cfg.structures.barracks.cost) return { tone: 'info', text: 'Next: build a <b>Barracks</b> (150 Gold). You need it to train Soldiers.', act: ['build-barracks', 'Build Barracks'] };
+    if (!pendingK) return { tone: 'info', text: `Save Gold for a Barracks (150). You have ${pl.gold}; train a Worker (50) to earn faster.` };
+    if (!barracks.some(b => !b.building)) return { tone: 'info', text: 'Your Barracks is on its way: the Worker walks to the site, builds, and it is ready the phase after. Meanwhile, keep your Workers harvesting.' };
+    const soldiers = own(s, me, 'soldier');
+    if (soldiers.length >= 3) return { tone: 'go', text: `You have <b>${soldiers.length} Soldiers</b>. Select them all and tap the <span class="c-red">red Base</span> to attack. It takes several turns to walk there; the order keeps running.`, act: ['soldiers', 'Select all Soldiers'] };
+    if (pl.gold >= s.cfg.units.soldier.cost) return { tone: 'info', text: 'Train <b>Soldiers</b> (80) at your Barracks. One appears next to it each phase.', act: ['train-soldier', 'Train Soldier'] };
+    return { tone: 'info', text: 'Orders keep running by themselves. When you have nothing to change, press <b>End Phase</b>.' };
+  }
+
+  function renderCoach(s) {
+    const c = coach(s);
+    const act = c.act ? `<button class="btn small" data-coach="${c.act[0]}">${esc(c.act[1])}</button>` : '';
+    const spec = c.spectator ? `<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn small" id="pg-play">${ui.running ? icon('pause') + 'Pause' : icon('play') + 'Play'}</button><button class="btn small" id="pg-step">${icon('step')}Step</button>
+      <input type="range" id="pg-speed" min="0" max="4" value="${app.settings.speed}" style="width:80px" aria-label="Speed"></span>` : '';
+    $('#pg-coach', root).className = `coach glass tone-${c.tone}`;
+    $('#pg-coach', root).innerHTML = `<span class="coach-ic">${icon(c.tone === 'warn' ? 'alert' : c.tone === 'wait' ? 'clock' : c.tone === 'go' ? 'arrow' : 'spark')}</span><span class="coach-t">${c.text}</span>${act}${spec}`;
+  }
+
+  function renderDock(s) {
+    const el = $('#pg-dock', root);
+    const me = humanSide();
+    if (me < 0) { el.innerHTML = `<p class="small" style="margin:0">Spectator mode: both sides are scripted. Use Play / Step above the board, or open the setup to play yourself.</p>`; return; }
+    const pl = s.players[me], limit = commandLimit(s, me);
+    const left = s.active === me ? commandsLeft(s, me) : limit;
+    const none = !canCommand() ? 'Wait for your phase' : left <= 0 ? 'All 3 orders used — press End Phase' : '';
+    const U = s.cfg.units, B = s.cfg.structures;
+    const buildWhy = k => none || (countKind(s, me, k) >= B[k].limit ? `limit of ${B[k].limit} reached`
+      : pl.gold < B[k].cost ? `needs ${B[k].cost} Gold, you have ${pl.gold}` : !builderCandidates().length ? 'no free Worker' : '');
+    const trainWhy = k => none || (k === 'soldier' && !own(s, me, 'barracks').some(x => !x.building) ? 'build a Barracks first'
+      : countKind(s, me, k) >= U[k].limit ? `limit of ${U[k].limit} reached` : pl.gold < U[k].cost ? `needs ${U[k].cost} Gold, you have ${pl.gold}` : '');
+    const why = { barracks: buildWhy('barracks'), tower: buildWhy('tower'), worker: trainWhy('worker'), soldier: trainWhy('soldier') };
+    const btn = (attrs, ic, name, cost, kbd, w, tip, active) =>
+      `<button class="btn cmd ${active ? 'active' : ''}" ${attrs} ${w ? 'aria-disabled="true"' : ''} data-tip="${esc(w ? `${name}: ${w}` : tip)}">${icon(ic)}<span class="cn">${name}</span><span class="cc">${cost}</span><span class="kbd">${kbd}</span></button>`;
+    const slots = Array.from({ length: limit }, (_, k) => {
+      const c = ui.phaseCmds[k];
+      return c ? `<div class="slot used"><span class="sn">${k + 1}</span><span class="st">${esc(c.text)}</span>${canCommand() ? `<button class="slot-x" data-undo="${k}" data-tip="Undo this order (Gold is refunded)" aria-label="Undo order ${k + 1}">${icon('x')}</button>` : ''}</div>`
+        : `<div class="slot free"><span class="sn">${k + 1}</span><span class="st">free</span></div>`;
+    }).join('');
+    const n = ui.notice;
+    const noticeHtml = n ? (n.info ? `<div class="notice info">${icon('info')}<span>${esc(n.text)}</span></div>` : n.ok ? `<div class="notice ok">${icon('check')}<span>${esc(n.text)}</span></div>`
+      : `<div class="notice err">${icon('alert')}<span><b>${REASON_TEXT[n.reason] || n.reason}</b>${n.text ? ` — ${esc(n.text)}` : ''}</span></div>`) : '';
+    const ready = canCommand() && left <= 0;
+    el.innerHTML = `
+      <div class="dock-head"><b>Orders this phase</b><span class="small dim" data-tip="Each order (move, attack, harvest, build, train) costs 1 of 3. A group of selected units counts once. Orders keep running on later turns for free. Rejected orders cost nothing.">${left} of ${limit} free ${icon('info')}</span></div>
+      <div class="slots">${slots}</div>
+      <div class="cmd-grid4">
+        ${btn('data-mode="build-barracks"', 'barracks', 'Barracks', B.barracks.cost, 'B', why.barracks, 'Build a Barracks: press, then tap a green cell. The nearest Worker builds it.', ui.mode === 'build-barracks')}
+        ${btn('data-mode="build-tower"', 'tower', 'Tower', B.tower.cost, 'T', why.tower, 'Build a Tower (shoots 12 dmg, range 3): press, then tap a green cell.', ui.mode === 'build-tower')}
+        ${btn('data-act="train-worker"', 'worker', 'Worker', U.worker.cost, 'W', why.worker, 'The Base trains a Worker. It appears next to the Base next phase.')}
+        ${btn('data-act="train-soldier"', 'soldier', 'Soldier', U.soldier.cost, 'S', why.soldier, 'A Barracks trains a Soldier. It appears next to it next phase.')}
       </div>
-      <div class="row small" style="justify-content:space-between"><span class="dim">Map version</span><span class="mono">v${s.map.version}</span></div>`;
+      ${noticeHtml}
+      <button class="btn primary block end ${ready ? 'pulse' : ''}" id="pg-end" ${canCommand() ? '' : 'disabled'}>${ui.aiBusy ? 'Opponent is playing…' : s.result ? 'Match over' : !canCommand() ? 'Waiting…' : ui.phaseCmds.length ? 'End Phase — units move' : 'End Phase'}<span class="kbd">Enter</span></button>`;
   }
 
   function renderSelection(s) {
     const el = $('#pg-sel', root);
-    const ents = selEntities();
+    const ents = selEntities(), me = humanSide();
+    const quick = me >= 0 ? `<div class="quick">
+        <button class="btn small" data-group="idle" ${idleWorkers(s).length ? '' : 'disabled'}>${icon('worker')}Idle Workers <b>${idleWorkers(s).length}</b></button>
+        <button class="btn small" data-group="workers">${icon('worker')}All Workers <b>${own(s, me, 'worker').length}</b></button>
+        <button class="btn small" data-group="soldiers">${icon('soldier')}All Soldiers <b>${own(s, me, 'soldier').length}</b></button>
+        <button class="btn small ${ui.multi ? 'active' : ''}" data-act="multi" data-tip="When on, tapping your units adds them to the group (same as Shift-click)">${icon('layers')}Group tap</button>
+      </div>` : '';
     if (!ents.length) {
-      el.innerHTML = `<h2>${icon('eye')} Selection</h2><p class="small">Click one of your units (blue) and then a target. Shift-click adds units to a group; a group command counts once.</p>`;
+      el.innerHTML = `<div class="card-head"><h2>${icon('eye')} Select</h2></div>${quick}<p class="tiny dim" style="margin:8px 0 0">Or tap a unit on the board. Shift-click (or Group tap) adds units to a group.</p>`;
       return;
     }
     if (ents.length > 1) {
-      el.innerHTML = `<h2>${icon('eye')} Group of ${ents.length}</h2>
-        <div class="row">${ents.map(e => `<span class="badge ${e.owner ? 'red' : 'blue'}">${KIND_NAME[e.kind]} #${e.id} · ${e.hp}HP</span>`).join('')}</div>`;
+      el.innerHTML = `<div class="card-head"><h2>${icon('eye')} Group of ${ents.length}</h2><button class="btn small ghost" data-act="deselect">${icon('x')}Clear</button></div>
+        <div class="row">${ents.map(e => `<span class="badge ${e.owner ? 'red' : 'blue'}">${KIND_NAME[e.kind]} #${e.id} · ${e.hp}HP</span>`).join('')}</div>${quick}`;
       return;
     }
     const e = ents[0];
     const spec = s.cfg.units[e.kind] || s.cfg.structures[e.kind];
-    const order = e.order ? describeOrder(s, e) : (isUnit(e) ? 'idle' : e.building ? 'under construction' : e.training ? `training ${e.training}${e.queue > 1 ? ` (${e.queue} in the queue)` : ''}` : '—');
+    const st = isUnit(e) ? unitStatus(s, e) : null;
+    const status = e.order ? describeOrder(s, e) : isUnit(e) ? (st === 'harvest' ? 'harvesting (next to Gold)' : st === 'idle' ? 'idle — give it an order' : 'waiting') : e.building ? 'under construction, ready next phase' : e.training ? `training ${e.training}${e.queue > 1 ? ` (${e.queue} queued)` : ''}` : '—';
     el.innerHTML = `
       <div class="sel-head" style="--c:${COLORS.p[e.owner]}">
         <div class="sel-icon">${icon(KIND_ICON[e.kind])}</div>
-        <div><b>${KIND_NAME[e.kind]} #${e.id}</b><div class="small dim">Player ${e.owner + 1} · ${fmtCell(s, e.cell)}</div></div>
+        <div style="flex:1"><b>${KIND_NAME[e.kind]} #${e.id}</b><div class="small dim">${e.owner === me ? 'Yours' : `Player ${e.owner + 1}`} · ${esc(status)}</div></div>
+        <button class="btn small ghost" data-act="deselect">${icon('x')}</button>
       </div>
       <div class="hpbar" style="--c:${e.hp / e.maxHp > 0.5 ? COLORS.green : COLORS.gold}"><i style="width:${100 * e.hp / e.maxHp}%"></i></div>
-      <dl class="kv">
-        <dt>HP</dt><dd>${e.hp} / ${e.maxHp}</dd>
-        ${spec.attack ? `<dt>Attack</dt><dd>${spec.attack}</dd><dt>Range</dt><dd>${spec.range}</dd>` : ''}
-        ${spec.move ? `<dt>Move</dt><dd>${spec.move} cells / phase</dd>` : ''}
-        ${e.kind === 'worker' ? `<dt>Harvest</dt><dd>${spec.harvest} Gold / phase</dd>` : ''}
-        <dt>Cost</dt><dd>${spec.cost || '—'}</dd>
-        <dt>Status</dt><dd>${esc(order)}</dd>
-        ${isUnit(e) && e.route.length ? `<dt>Route</dt><dd>${e.route.length} cells${e.replanned ? ' · <span style="color:var(--green)">re-planned</span>' : ''}</dd>` : ''}
-      </dl>`;
+      <div class="pill-stats"><span>HP ${e.hp}/${e.maxHp}</span>${spec.attack ? `<span>attack ${spec.attack}</span><span>range ${spec.range}</span>` : ''}${spec.move ? `<span>move ${spec.move}/phase</span>` : ''}${e.kind === 'worker' ? `<span>harvest 10/phase</span>` : ''}${isUnit(e) && e.route.length ? `<span>${Math.ceil(e.route.length / spec.move)} turn(s) to go</span>` : ''}</div>
+      ${e.owner === me && e.kind === 'base' ? `<button class="btn small" data-act="train-worker" style="margin-top:8px">${icon('worker')}Train Worker 50</button>` : ''}
+      ${e.owner === me && e.kind === 'barracks' && !e.building ? `<button class="btn small" data-act="train-soldier" style="margin-top:8px">${icon('soldier')}Train Soldier 80</button>` : ''}
+      ${quick}`;
   }
 
   function describeOrder(s, e) {
@@ -411,60 +553,26 @@ export function initPlayground(root, app) {
     switch (o.type) {
       case 'move': return `moving to ${fmtCell(s, o.dest)}`;
       case 'harvest': return `harvesting ${fmtCell(s, o.node)}`;
-      case 'build': return `building ${o.structure} at ${fmtCell(s, o.site)}`;
-      case 'attack': { const t = entityById(s, o.targetId); return `attack ${t ? label(t) : 'target'}${o.mode === 'base' ? ' (ATTACK_BASE)' : o.mode === 'units' ? ' (ATTACK_UNITS)' : ''}`; }
-      case 'defend': return 'DEFEND';
-      case 'retreat': return 'RETREAT';
+      case 'build': return `going to build a ${o.structure}`;
+      case 'attack': { const t = entityById(s, o.targetId); return `attacking ${t ? label(t) : 'target'}`; }
+      case 'defend': return 'defending the Base';
+      case 'retreat': return 'retreating';
     }
     return o.type;
   }
 
-  function renderCommands(s) {
-    const el = $('#pg-cmd', root);
-    const me = humanSide();
-    if (me < 0) {
-      el.innerHTML = `<h2>${icon('eye')} Spectator mode</h2><p class="small">Both sides are scripted opponents using the same action space and Action Executor as the agent. Use the controls above the board.</p>`;
-      return;
-    }
-    const pl = s.players[me];
-    const left = s.active === me ? commandsLeft(s, me) : 0;
-    const limit = commandLimit(s, me);
-    const ents = selEntities().filter(e => e.owner === me);
-    const units = ents.filter(isUnit);
-    const workers = units.filter(u => u.kind === 'worker');
-    const btn = (attrs, ic, text, kbd, why, tip, active) =>
-      `<button class="btn ${active ? 'active' : ''}" ${attrs} ${why ? 'disabled' : ''} data-tip="${esc(why || tip)}">${icon(ic)}${text}<span class="kbd">${kbd}</span></button>`;
-    const none = !canCommand() ? 'Wait for your phase' : left <= 0 ? 'No commands left: press End Phase' : '';
-    const U = s.cfg.units, B = s.cfg.structures;
-    const buildWhy = k => none || (countKind(s, me, k) >= B[k].limit ? `limit of ${B[k].limit} reached`
-      : pl.gold < B[k].cost ? `needs ${B[k].cost} Gold, you have ${pl.gold}`
-      : !builderCandidates().length ? 'no free Worker' : '');
-    const trainWhy = k => none || (k === 'soldier' && !own(s, me, 'barracks').some(x => !x.building) ? 'build a Barracks first'
-      : countKind(s, me, k) >= U[k].limit ? `limit of ${U[k].limit} reached`
-      : pl.gold < U[k].cost ? `needs ${U[k].cost} Gold, you have ${pl.gold}` : '');
-    const why = { barracks: buildWhy('barracks'), tower: buildWhy('tower'), worker: trainWhy('worker'), soldier: trainWhy('soldier') };
-    const buttons = [
-      btn('data-mode="build-barracks"', 'barracks', `Barracks ${B.barracks.cost}`, 'B', why.barracks, 'Build a Barracks: click, then choose a green cell. The nearest Worker goes there.', ui.mode === 'build-barracks'),
-      btn('data-mode="build-tower"', 'tower', `Tower ${B.tower.cost}`, 'T', why.tower, 'Build a Tower (attack 12, range 3): click, then choose a green cell. The nearest Worker goes there.', ui.mode === 'build-tower'),
-      btn('data-act="train-worker"', 'worker', `Worker ${U.worker.cost}`, 'W', why.worker, 'The Base trains a Worker. Orders queue up; one unit appears per phase.'),
-      btn('data-act="train-soldier"', 'soldier', `Soldier ${U.soldier.cost}`, 'S', why.soldier, 'A Barracks trains a Soldier. Orders queue up; one unit appears per phase.'),
-    ].join('');
-    const blocked = none ? [] : Object.entries(why).filter(([, w]) => w).map(([k, w]) => `${KIND_NAME[k]}: ${w}`);
-    const whyHtml = blocked.length ? `<p class="tiny dim" style="margin:0">${blocked.map(esc).join('<br>')}</p>` : '';
-    const unitHint = units.length && !ui.mode.startsWith('build') && !none ? `<div class="notice info">${icon('move')}<span>${units.length > 1 ? `${units.length} units` : KIND_NAME[units[0].kind]} selected. Click a cell to move${workers.length ? ', Gold to harvest' : ''}, an enemy to attack. <span class="kbd">Esc</span> cancels.</span></div>` : '';
-    const n = ui.notice;
-    const noticeHtml = n ? (n.ok
-      ? `<div class="notice ok">${icon('check')}<span>${esc(n.text)}</span></div>`
-      : `<div class="notice err">${icon('alert')}<span><code>${n.reason}</code> · ${REASON_TEXT[n.reason] || ''}${n.text ? `<br>${esc(n.text)}` : ''}</span></div>`) : '';
-    const modeHint = ui.mode.startsWith('build') ? `<div class="notice info">${icon('info')}<span>Click a green cell for the ${ui.mode === 'build-tower' ? 'Tower' : 'Barracks'}. The nearest Worker walks there and builds it. <span class="kbd">Esc</span> cancels.</span></div>` : '';
-    el.innerHTML = `
-      <div class="card-head"><h2>${icon('cpu')} Commands</h2>
-        <div class="budget" data-tip="Human command budget: ${limit} per phase. Rejected commands and End Phase do not count (FR-GC-20).">${Array.from({ length: limit }, (_, k) => `<i class="${k < limit - left ? 'used' : ''}"></i>`).join('')}<span class="small dim" style="margin-left:4px">${left}/${limit}</span></div>
-      </div>
-      <div class="cmd-grid">${buttons}</div>
-      ${whyHtml}${modeHint}${unitHint}${noticeHtml}
-      <p class="small" style="margin:0">${!canCommand() ? '' : left <= 0 ? '<b>All commands used.</b> Press End Phase: your units move now.' : left < limit ? 'Orders are planned. Units move when you press End Phase.' : 'Select a unit on the board, or build and train here. Units move when you press End Phase.'}</p>
-      <button class="btn primary block" id="pg-end" ${canCommand() ? '' : 'disabled'} style="margin-top:2px${canCommand() && left <= 0 ? ';outline:2px solid var(--green);outline-offset:2px' : ''}">${ui.aiBusy ? 'Player 2 is acting…' : left < limit ? 'End Phase and move' : 'End Phase'}<span class="kbd" style="color:#e9e2ff;border-color:rgba(255,255,255,.35)">Enter</span></button>`;
+  function renderRecap(s) {
+    const el = $('#pg-recap', root);
+    if (humanSide() < 0) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    const r = ui.recap;
+    if (!r) { el.innerHTML = `<div class="card-head"><h2>${icon('clock')} Since your last phase</h2></div><p class="small" style="margin:0">After you press End Phase, this card tells you what moved, what was built and what the opponent did.</p>`; return; }
+    const ic = { build: 'barracks', train: 'worker', combat: 'sword', route: 'route', map: 'wall', resource: 'gold', delay: 'clock', ai: 'brain', result: 'flag' };
+    const items = r.evs.filter(e => e.type !== 'ai').slice(-7);
+    el.innerHTML = `<div class="card-head"><h2>${icon('clock')} Since your last phase</h2><span class="tiny dim">turn ${r.turn}</span></div>
+      ${r.action ? `<div class="small" style="margin-bottom:6px"><span class="badge red">${esc(r.policy)}</span> chose <span class="mono">${r.action}</span></div>` : ''}
+      ${r.lost ? `<div class="notice err" style="margin-bottom:6px">${icon('alert')}<span>You lost ${r.lost} unit(s) or building(s).</span></div>` : ''}
+      <div class="recap">${items.length ? items.map(e => `<div class="ri ${e.player === 0 ? 'p0' : e.player === 1 ? 'p1' : ''}">${icon(ic[e.type] || 'info')}<span>${esc(e.text)}</span></div>`).join('') : '<p class="small dim" style="margin:0">Nothing special happened: units kept walking and harvesting.</p>'}</div>`;
   }
 
   function renderAI(s) {
@@ -474,15 +582,13 @@ export function initPlayground(root, app) {
       return `<div style="margin-top:6px"><div class="row small"><span class="badge ${p ? 'red' : 'blue'}">P${p + 1} · ${esc(d.policy)}</span><span class="mono">${ACTIONS[d.executed]}</span><span class="dim">turn ${d.turn}</span></div>
         <div class="ai-mini">${ACTIONS.map((a, i) => `<span class="${d.mask[i] ? 'valid' : ''} ${i === d.executed ? 'chosen' : ''}" data-tip="${i} ${a}: ${d.mask[i] ? 'valid' : 'invalid'} in that state">${i}</span>`).join('')}</div></div>`;
     }).join('');
-    el.innerHTML = `<div class="card-head"><h2>${icon('brain')} Last strategic action</h2><a href="#ai" class="small">AI Lab →</a></div>
-      ${rows || '<p class="small">The scripted opponent chooses one of 10 strategic actions per phase. Its validity mask appears here.</p>'}
-      <p class="tiny dim" style="margin:8px 0 0">Scripted rule-based policy (SRS Table 11). No trained DQN model is used in this browser prototype.</p>`;
+    el.innerHTML = `<summary>${icon('brain')} Opponent's strategic action ${icon('chev', 'chev')}</summary><div class="log-list" style="max-height:none">
+      ${rows || '<p class="small">The scripted opponent picks one of 10 strategic actions per phase (1 order), and the Action Executor turns it into orders for many units.</p>'}
+      <p class="tiny dim" style="margin:8px 0 0">Scripted rule-based policy (SRS Table 11), not a trained model. <a href="#ai">AI Lab →</a></p></div>`;
   }
 
   function renderLog(s) {
-    const list = $('#pg-log-list', root);
-    const items = s.events.slice(-80).reverse();
-    list.innerHTML = items.map(e => `<div class="log-item ${e.player >= 0 ? 'p' + e.player : ''} ${e.type}"><span class="t">T${e.turn}</span><span>${esc(e.text)}</span></div>`).join('');
+    $('#pg-log-list', root).innerHTML = s.events.slice(-80).reverse().map(e => `<div class="log-item ${e.player >= 0 ? 'p' + e.player : ''} ${e.type}"><span class="t">T${e.turn}</span><span>${esc(e.text)}</span></div>`).join('');
     $('#pg-log-count', root).textContent = s.events.length;
   }
 
@@ -490,8 +596,9 @@ export function initPlayground(root, app) {
     const ov = $('#pg-overlay', root);
     if (!s.result) { ov.classList.remove('show'); return; }
     const r = s.result;
-    const who = r.winner < 0 ? 'Draw' : `Player ${r.winner + 1} wins`;
-    const why = r.reason === 'base_destroyed' ? 'Enemy Base destroyed' : `Turn limit reached — decided by score ${r.scores.map(x => x.toFixed(1)).join(' : ')}`;
+    const me = humanSide();
+    const who = r.winner < 0 ? 'Draw' : me >= 0 ? (r.winner === me ? 'You win!' : 'You lost') : `Player ${r.winner + 1} wins`;
+    const why = r.reason === 'base_destroyed' ? 'A Base was destroyed' : `Turn limit reached — score ${r.scores.map(x => x.toFixed(0)).join(' : ')}`;
     ov.innerHTML = `<div class="glass result-card">
       <h2 style="color:${r.winner < 0 ? 'var(--gold)' : COLORS.p[r.winner]}">${icon('flag')}${who}</h2>
       <p>${why} · turn ${r.turn}</p>
@@ -500,13 +607,33 @@ export function initPlayground(root, app) {
     ov.classList.add('show');
   }
 
-  function renderBar(s) {
-    const spec = app.settings.spectator;
-    $('#pg-spec', root).style.display = spec ? 'flex' : 'none';
-    $('#pg-play', root).innerHTML = ui.running ? icon('pause') + 'Pause' : icon('play') + 'Play';
+  function renderBanner(s) {
     const banner = $('#pg-banner', root);
-    banner.textContent = s.result ? 'Match over' : ui.aiBusy ? `Player ${s.active + 1} (${POLICIES[app.policies[s.active]]?.name}) is choosing a strategic action…` : spec ? 'Spectating' : s.active === 0 ? (n => n > 0 ? `Your phase: ${n} command${n > 1 ? 's' : ''} left` : 'No commands left: press End Phase to move')(commandsLeft(s, 0)) : '';
-    banner.style.opacity = banner.textContent ? 1 : 0;
+    const text = s.result ? '' : ui.aiBusy ? `${POLICIES[app.policies[s.active]]?.name} is playing…` : '';
+    banner.textContent = text;
+    banner.style.opacity = text ? 1 : 0;
+  }
+
+  // ------------------------------------------------------------------ tutorial
+  function showTutorial(step) {
+    ui.tutStep = step;
+    const el = $('#pg-tut', root);
+    if (step < 0 || step >= TUTORIAL.length) {
+      el.classList.remove('show');
+      try { localStorage.setItem(TUTORIAL_KEY, '1'); } catch { /* storage unavailable */ }
+      return;
+    }
+    const [ic, title, body] = TUTORIAL[step];
+    el.innerHTML = `<div class="glass tut-card" role="dialog" aria-modal="true" aria-label="How to play">
+      <div class="tut-ic">${icon(ic)}</div>
+      <div class="tiny dim">How to play · ${step + 1} of ${TUTORIAL.length}</div>
+      <h2>${title}</h2><p>${body}</p>
+      <div class="tut-dots">${TUTORIAL.map((_, i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="row" style="justify-content:space-between">
+        <button class="btn ghost" data-tut="skip">Skip</button>
+        <span class="row">${step ? '<button class="btn" data-tut="back">Back</button>' : ''}<button class="btn primary" data-tut="next">${step === TUTORIAL.length - 1 ? 'Start playing' : 'Next'}</button></span>
+      </div></div>`;
+    el.classList.add('show');
   }
 
   // ------------------------------------------------------------------ events
@@ -514,33 +641,63 @@ export function initPlayground(root, app) {
     ui.pointerType = ev.pointerType || 'mouse';
     if (ui.pointerType === 'touch') return;
     const c = cellFromEvent(ev);
-    if (c !== ui.hover) { ui.hover = c; draw(); }
+    if (c !== ui.hover) { ui.hover = c; canvas.dataset.tip = app.match ? describeCell(app.match, c) : ''; draw(); }
   });
-  canvas.addEventListener('pointerleave', () => { if (ui.pointerType !== 'touch') { ui.hover = -1; draw(); } });
+  canvas.addEventListener('pointerleave', () => { if (ui.pointerType !== 'touch') { ui.hover = -1; canvas.dataset.tip = ''; draw(); } });
   canvas.addEventListener('pointerdown', ev => { ui.pointerType = ev.pointerType || 'mouse'; });
   canvas.addEventListener('click', onClick);
   canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); ui.sel = []; ui.mode = 'auto'; refresh(); });
 
   function toggleMode(mode) { ui.mode = ui.mode === mode ? 'auto' : mode; ui.notice = null; refresh(); }
+  /** A button with aria-disabled still receives the click so the reason can be shown. */
+  function blockedReason(b) {
+    if (b.getAttribute('aria-disabled') !== 'true') return false;
+    ui.notice = { ok: false, reason: REASONS.INVALID_TARGET, text: b.dataset.tip }; refresh(); return true;
+  }
 
   root.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.id === 'pg-end') return humanEndPhase();
-    if (b.dataset.mode) return toggleMode(b.dataset.mode);
+    if (b.dataset.undo != null) return undo(+b.dataset.undo);
+    if (b.dataset.tut) {
+      const t = b.dataset.tut;
+      return showTutorial(t === 'skip' ? -1 : t === 'back' ? ui.tutStep - 1 : ui.tutStep + 1);
+    }
+    if (b.dataset.group) return selectGroup(b.dataset.group);
+    if (b.dataset.coach) {
+      const a = b.dataset.coach;
+      if (a.startsWith('build')) return $(`[data-mode="${a}"]`, root)?.click();
+      if (a === 'train-soldier') return trainUnit('soldier');
+      return selectGroup(a);
+    }
+    if (b.dataset.mode) { if (blockedReason(b)) return; return toggleMode(b.dataset.mode); }
     const act = b.dataset.act;
-    if (act === 'train-worker') trainUnit('worker');
-    if (act === 'train-soldier') trainUnit('soldier');
+    if (act === 'train-worker') { if (!blockedReason(b)) trainUnit('worker'); }
+    if (act === 'train-soldier') { if (!blockedReason(b)) trainUnit('soldier'); }
+    if (act === 'deselect') { ui.sel = []; ui.mode = 'auto'; refresh(); }
+    if (act === 'multi') { ui.multi = !ui.multi; refresh(); }
     if (act === 'restart') newMatch();
     if (act === 'dismiss') $('#pg-overlay', root).classList.remove('show');
-    if (b.id === 'pg-dice') { $('#pg-seed', root).value = Math.floor(Math.random() * 100000); }
-    if (b.id === 'pg-new') { readSetup(); newMatch(); }
-    if (b.id === 'pg-play') { ui.running = !ui.running; if (ui.running && !app.match.result) scheduleAI(50); else clearTimeout(ui.timer), ui.aiBusy = false; refresh(); }
+    if (b.id === 'pg-help') showTutorial(0);
+    if (b.id === 'pg-setup-btn') { syncSetup(); $('#pg-setup', root).showModal(); }
+    if (b.id === 'pg-setup-close') $('#pg-setup', root).close();
+    if (b.id === 'pg-dice') $('#pg-seed', root).value = Math.floor(Math.random() * 100000);
+    if (b.id === 'pg-new') { readSetup(); $('#pg-setup', root).close(); newMatch(); }
+    if (b.id === 'pg-play') { ui.running = !ui.running; if (ui.running && !app.match.result) scheduleAI(50); else { clearTimeout(ui.timer); ui.aiBusy = false; } refresh(); }
     if (b.id === 'pg-step') { ui.running = false; clearTimeout(ui.timer); ui.aiBusy = false; aiTurn(); }
-    if (b.id === 'pg-routes') { ui.showRoutes = !ui.showRoutes; b.classList.toggle('active', ui.showRoutes); draw(); }
   });
-  $('#pg-speed', root).addEventListener('input', e => { app.settings.speed = +e.target.value; });
-  $('#pg-spectator', root).addEventListener('change', e => { $('#pg-p1pol-wrap', root).style.display = e.target.checked ? '' : 'none'; });
+  root.addEventListener('input', e => { if (e.target.id === 'pg-speed') app.settings.speed = +e.target.value; });
+  root.addEventListener('change', e => {
+    if (e.target.id === 'pg-spectator') $('#pg-p1pol-wrap', root).style.display = e.target.checked ? '' : 'none';
+    if (e.target.id === 'pg-routes') { ui.showRoutes = e.target.checked; draw(); }
+  });
 
+  function syncSetup() {
+    const st = app.settings;
+    $('#pg-seed', root).value = st.seed; $('#pg-opp', root).value = st.opponent; $('#pg-dyn', root).checked = st.dynamic;
+    $('#pg-spectator', root).checked = st.spectator; $('#pg-p1pol', root).value = st.p1policy; $('#pg-routes', root).checked = ui.showRoutes;
+    $('#pg-p1pol-wrap', root).style.display = st.spectator ? '' : 'none';
+  }
   function readSetup() {
     const st = app.settings;
     st.seed = Math.max(0, parseInt($('#pg-seed', root).value, 10) || 0);
@@ -551,58 +708,33 @@ export function initPlayground(root, app) {
   }
 
   document.addEventListener('keydown', ev => {
-    if (app.view !== 'playground' || ev.target.closest('input,select,textarea')) return;
+    if (app.view !== 'playground' || ev.target.closest('input,select,textarea,dialog')) return;
+    if ($('#pg-tut', root).classList.contains('show')) { if (ev.key === 'Escape') showTutorial(-1); return; }
     const k = ev.key.toLowerCase();
     if (k === 'enter') { ev.preventDefault(); humanEndPhase(); }
-    else if (k === 'escape') { ui.sel = []; ui.mode = 'auto'; ui.touchPreview = -1; refresh(); }
-    else if (['m', 'a', 'g'].includes(k) && selUnits().length) { ui.mode = { m: 'move', a: 'attack', g: 'gather' }[k]; refresh(); }
-    else if (k === 'b' || k === 't') $(`[data-mode="build-${k === 'b' ? 'barracks' : 'tower'}"]`, root)?.click();   // a disabled button ignores it
-    else if (k === 'w') trainUnit('worker');
-    else if (k === 's') trainUnit('soldier');
+    else if (k === 'escape') { ui.sel = []; ui.mode = 'auto'; ui.touchPreview = -1; ui.multi = false; refresh(); }
+    else if ((ev.ctrlKey || ev.metaKey) && k === 'z') { ev.preventDefault(); undo(ui.phaseCmds.length - 1); }
+    else if (k === 'b' || k === 't') $(`[data-mode="build-${k === 'b' ? 'barracks' : 'tower'}"]`, root)?.click();
+    else if (k === 'w') $('[data-act="train-worker"]', root)?.click();
+    else if (k === 's') $('[data-act="train-soldier"]', root)?.click();
+    else if (k === 'i') selectGroup('idle');
   });
 
   new ResizeObserver(() => draw()).observe($('.board-frame', root));
   newMatch();
+  let seen = false;
+  try { seen = localStorage.getItem(TUTORIAL_KEY) === '1'; } catch { /* storage unavailable */ }
+  if (!seen && !app.settings.spectator) showTutorial(0);
   return { refresh, newMatch, draw };
 }
 
 function template() {
   const opts = Object.entries(POLICIES).map(([id, p]) => `<option value="${id}">${p.name}</option>`).join('');
   return `
-  <div class="pg">
-    <div class="pg-col pg-left scroll">
-      <div class="glass player-card" id="pg-p0" style="--c:var(--blue)"></div>
-      <div class="glass player-card" id="pg-p1" style="--c:var(--red)"></div>
-      <div class="glass turn-card" id="pg-turn"></div>
-      <div class="glass card setup">
-        <h2>${icon('grid')} Match setup</h2>
-        <div class="stack setup-grid" style="display:grid;grid-template-columns:1fr;gap:9px">
-          <div class="field"><label for="pg-seed">Map seed</label>
-            <div class="row" style="flex-wrap:nowrap"><input class="input mono" id="pg-seed" type="number" min="0" value="7"><button class="btn icon" id="pg-dice" data-tip="Random seed">${icon('dice')}</button></div></div>
-          <div class="field"><label for="pg-opp">Opponent (Player 2)</label><select class="input" id="pg-opp">${opts}</select></div>
-          <label class="toggle" data-tip="FR-MP-03: every 5th turn up to 3 cells toggle between open and obstacle"><input type="checkbox" id="pg-dyn" checked>Dynamic obstacles</label>
-          <label class="toggle" data-tip="Watch two scripted opponents play each other"><input type="checkbox" id="pg-spectator">Spectator mode</label>
-          <div class="field" id="pg-p1pol-wrap" style="display:none"><label for="pg-p1pol">Player 1 policy</label><select class="input" id="pg-p1pol">${opts}</select></div>
-          <button class="btn primary" id="pg-new">${icon('restart')}Restart match</button>
-        </div>
-      </div>
-    </div>
+  <div class="pg2">
+    <div class="hud glass" id="pg-hud"></div>
+    <div class="coach glass" id="pg-coach" aria-live="polite"></div>
     <div class="pg-board">
-      <div class="glass board-bar">
-        <div class="legend">
-          <span><i style="background:var(--blue)"></i>Player 1</span><span><i style="background:var(--red)"></i>Player 2</span>
-          <span><i style="background:var(--gold);transform:rotate(45deg) scale(.8)"></i>Gold node</span><span><i style="background:#4b5263"></i>Obstacle</span>
-          <span><i style="background:var(--purple)"></i>Route preview</span><span><i style="background:var(--green)"></i>Re-planned / reachable</span>
-          <span class="dim letters">W Worker · S Soldier · B Base · K Barracks · T Tower</span>
-        </div>
-        <span class="spacer"></span>
-        <div class="row" id="pg-spec" style="display:none">
-          <button class="btn small" id="pg-play"></button>
-          <button class="btn small" id="pg-step">${icon('step')}Step</button>
-          <label class="small dim row" style="gap:6px">Speed<input type="range" id="pg-speed" min="0" max="4" value="2" style="width:80px"></label>
-        </div>
-        <button class="btn small active" id="pg-routes" data-tip="Show unit routes">${icon('route')}Routes</button>
-      </div>
       <div class="board-wrap">
         <div class="board-frame glass">
           <canvas id="pg-canvas" aria-label="Game board"></canvas>
@@ -611,11 +743,35 @@ function template() {
         </div>
       </div>
     </div>
-    <div class="pg-col scroll">
+    <aside class="pg-side">
+      <div class="glass card stack pg-dock" id="pg-dock"></div>
       <div class="glass card" id="pg-sel"></div>
-      <div class="glass card stack" id="pg-cmd"></div>
-      <div class="glass card" id="pg-ai"></div>
+      <div class="glass card" id="pg-recap"></div>
+      <details class="glass log" id="pg-ai"></details>
       <details class="glass log" id="pg-log"><summary>${icon('book')} Event log <span class="badge" id="pg-log-count">0</span>${icon('chev', 'chev')}</summary><div class="log-list" id="pg-log-list"></div></details>
-    </div>
+      <details class="glass log"><summary>${icon('eye')} Legend ${icon('chev', 'chev')}</summary>
+        <div class="log-list legend-list">
+          <span><i style="background:var(--blue)"></i>You (Player 1)</span><span><i style="background:var(--red)"></i>Opponent (Player 2)</span>
+          <span><b>W</b> Worker · <b>S</b> Soldier · <b>B</b> Base · <b>K</b> Barracks · <b>T</b> Tower</span>
+          <span><i style="background:var(--gold);transform:rotate(45deg) scale(.8)"></i>Gold node (ring = Gold left)</span><span><i style="background:#4b5263"></i>Obstacle</span>
+          <span><i style="border:2px dashed var(--gold);border-radius:50%"></i>Idle Worker — needs an order</span>
+          <span><i style="background:var(--purple)"></i>Route preview (bright = this turn)</span><span><i style="background:var(--green)"></i>Reachable this turn / re-planned route</span>
+          <span><i style="border:1.5px dashed #f87171"></i>Attack target</span>
+        </div></details>
+    </aside>
+    <dialog class="glass sheet" id="pg-setup" aria-label="Match setup">
+      <div class="card-head"><h2>${icon('grid')} Match setup</h2><button class="btn icon ghost" id="pg-setup-close" aria-label="Close">${icon('x')}</button></div>
+      <div class="stack">
+        <div class="field"><label for="pg-seed">Map seed</label>
+          <div class="row" style="flex-wrap:nowrap"><input class="input mono" id="pg-seed" type="number" min="0" value="7"><button class="btn icon" id="pg-dice" data-tip="Random seed">${icon('dice')}</button></div></div>
+        <div class="field"><label for="pg-opp">Opponent (Player 2)</label><select class="input" id="pg-opp">${opts}</select></div>
+        <label class="toggle" data-tip="Every 5th turn up to 3 cells toggle between open and obstacle (FR-MP-03)"><input type="checkbox" id="pg-dyn" checked>Dynamic obstacles</label>
+        <label class="toggle"><input type="checkbox" id="pg-routes" checked>Show unit routes</label>
+        <label class="toggle" data-tip="Watch two scripted opponents play each other"><input type="checkbox" id="pg-spectator">Spectator mode</label>
+        <div class="field" id="pg-p1pol-wrap" style="display:none"><label for="pg-p1pol">Player 1 policy</label><select class="input" id="pg-p1pol">${opts}</select></div>
+        <button class="btn primary" id="pg-new">${icon('restart')}Start new match</button>
+      </div>
+    </dialog>
+    <div class="tut" id="pg-tut"></div>
   </div>`;
 }

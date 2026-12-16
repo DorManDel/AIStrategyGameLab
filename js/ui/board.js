@@ -170,3 +170,36 @@ export function drawCombat(ctx, cs, W, shots, alpha) {
 }
 
 export { LETTER };
+
+/**
+ * Small status badge in the top-right corner of a unit: what it is doing right now.
+ * kind: 'idle' | 'harvest' | 'build' | 'move' | 'attack' | 'defend' | 'retreat'
+ */
+export function drawStatus(ctx, cs, fx, fy, kind, t = 0) {
+  if (!kind) return;
+  const cx = (fx + 0.86) * cs, cy = (fy + 0.16) * cs, r = Math.max(5, cs * 0.17);
+  ctx.save();
+  if (kind === 'idle') {
+    // pulsing ring around the unit: "I need an order"
+    const a = 0.55 + 0.45 * Math.sin(t / 260);
+    ctx.beginPath(); ctx.arc((fx + 0.5) * cs, (fy + 0.5) * cs, cs * 0.44, 0, 7);
+    ctx.strokeStyle = `rgba(245,196,81,${a})`; ctx.lineWidth = Math.max(1.5, cs * 0.06); ctx.setLineDash([cs * 0.12, cs * 0.08]); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  const col = { idle: '#f5c451', harvest: '#f5c451', build: '#34d399', move: '#a78bfa', attack: '#f87171', defend: '#60a5fa', retreat: '#9aa3b8' }[kind];
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7);
+  ctx.fillStyle = '#0b0d16'; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1.4; ctx.stroke();
+  ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = Math.max(1.2, r * 0.22); ctx.lineCap = 'round';
+  const k = r * 0.5;
+  ctx.beginPath();
+  switch (kind) {
+    case 'idle': ctx.font = `700 ${Math.round(r * 1.25)}px Heebo, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', cx, cy + 0.5); break;
+    case 'harvest': ctx.moveTo(cx, cy - k); ctx.lineTo(cx + k, cy); ctx.lineTo(cx, cy + k); ctx.lineTo(cx - k, cy); ctx.closePath(); ctx.fill(); break;
+    case 'build': ctx.moveTo(cx - k, cy + k); ctx.lineTo(cx + k * 0.4, cy - k * 0.4); ctx.moveTo(cx, cy - k); ctx.lineTo(cx + k, cy); ctx.stroke(); break;
+    case 'move': ctx.moveTo(cx - k, cy); ctx.lineTo(cx + k, cy); ctx.moveTo(cx + k * 0.2, cy - k * 0.7); ctx.lineTo(cx + k, cy); ctx.lineTo(cx + k * 0.2, cy + k * 0.7); ctx.stroke(); break;
+    case 'attack': ctx.moveTo(cx - k, cy + k); ctx.lineTo(cx + k, cy - k); ctx.moveTo(cx - k, cy - k); ctx.lineTo(cx + k, cy + k); ctx.stroke(); break;
+    case 'defend': ctx.arc(cx, cy, k * 0.8, 0, 7); ctx.stroke(); break;
+    case 'retreat': ctx.moveTo(cx + k, cy); ctx.lineTo(cx - k, cy); ctx.moveTo(cx - k * 0.2, cy - k * 0.7); ctx.lineTo(cx - k, cy); ctx.lineTo(cx - k * 0.2, cy + k * 0.7); ctx.stroke(); break;
+  }
+  ctx.restore();
+}
