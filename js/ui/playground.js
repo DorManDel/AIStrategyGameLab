@@ -344,7 +344,7 @@ export function initPlayground(root, app) {
     }
     const e = ents[0];
     const spec = s.cfg.units[e.kind] || s.cfg.structures[e.kind];
-    const order = e.order ? describeOrder(s, e) : (isUnit(e) ? 'idle' : e.building ? 'under construction' : e.training ? `training ${e.training}` : '—');
+    const order = e.order ? describeOrder(s, e) : (isUnit(e) ? 'idle' : e.building ? 'under construction' : e.training ? `training ${e.training}${e.queue > 1 ? ` (${e.queue} in the queue)` : ''}` : '—');
     el.innerHTML = `
       <div class="sel-head" style="--c:${COLORS.p[e.owner]}">
         <div class="sel-icon">${icon(KIND_ICON[e.kind])}</div>
@@ -401,9 +401,9 @@ export function initPlayground(root, app) {
         <button class="btn ${ui.mode === 'build-tower' ? 'active' : ''}" data-mode="build-tower" ${dis(can && workers.length === 1 && units.length === 1 && pl.gold >= 120, workers.length !== 1 ? 'Select exactly one Worker' : 'Towers cost 120 Gold')} data-tip="Build a Tower (120 Gold): attack 12, range 3">${icon('tower')}Tower<span class="kbd">T</span></button>
         <button class="btn" data-act="deselect" data-tip="Clear selection">${icon('x')}Clear<span class="kbd">Esc</span></button>`;
     } else if (st && st.kind === 'base') {
-      buttons += `<button class="btn" data-act="train" ${dis(can && !st.training, st.training ? 'Already training' : 'No commands left')} data-tip="Train a Worker (50 Gold), ready at the start of your next phase">${icon('worker')}Train Worker<span class="kbd">W</span></button>`;
+      buttons += `<button class="btn" data-act="train" ${dis(can, 'No commands left')} data-tip="Train a Worker (50 Gold). Orders queue up; one unit appears per phase">${icon('worker')}Train Worker<span class="kbd">W</span></button>`;
     } else if (st && st.kind === 'barracks') {
-      buttons += `<button class="btn" data-act="train" ${dis(can && !st.training && !st.building, st.building ? 'Under construction' : st.training ? 'Already training' : 'No commands left')} data-tip="Train a Soldier (80 Gold), ready at the start of your next phase">${icon('soldier')}Train Soldier<span class="kbd">S</span></button>`;
+      buttons += `<button class="btn" data-act="train" ${dis(can && !st.building, st.building ? 'Under construction' : 'No commands left')} data-tip="Train a Soldier (80 Gold). Orders queue up; one unit appears per phase">${icon('soldier')}Train Soldier<span class="kbd">S</span></button>`;
     }
     const n = ui.notice;
     const noticeHtml = n ? (n.ok

@@ -52,7 +52,7 @@ export function createMatch(cfg, seed, opts = {}) {
 function spawn(s, kind, owner, cell, extra = {}) {
   const spec = s.cfg.units[kind] || s.cfg.structures[kind];
   const e = { id: s.nextId++, kind, owner, cell, hp: spec.hp, maxHp: spec.hp, order: null, route: [], ...extra };
-  if (isStructure(e)) { e.building = !!extra.building; e.training = null; }
+  if (isStructure(e)) { e.building = !!extra.building; e.training = null; e.queue = 0; }
   else { e.waitCount = 0; e.replanned = false; }
   s.entities.push(e);
   if (isStructure(e)) s.map.version++;
@@ -106,7 +106,7 @@ export function countKind(s, p, kind) {
   // Counts include pending training and accepted build orders (they count towards limits).
   let c = own(s, p, kind).length;
   for (const e of own(s, p)) {
-    if (isStructure(e) && e.training === kind) c++;
+    if (isStructure(e) && e.training === kind) c += e.queue;
     if (e.kind === 'worker' && e.order?.type === 'build' && e.order.structure === kind) c++;
   }
   return c;
@@ -145,7 +145,7 @@ export function stateHash(s) {
   return stableHash({
     map: s.map.toJSON(), turn: s.turn, active: s.active, result: s.result,
     players: s.players.map(p => ({ gold: p.gold, income: p.lastIncome })),
-    entities: s.entities.map(e => ({ id: e.id, k: e.kind, o: e.owner, c: e.cell, hp: e.hp, b: e.building || false, t: e.training || null, ord: e.order })),
+    entities: s.entities.map(e => ({ id: e.id, k: e.kind, o: e.owner, c: e.cell, hp: e.hp, b: e.building || false, t: e.training || null, q: e.queue || 0, ord: e.order })),
   });
 }
 
@@ -309,6 +309,9 @@ export function planUnit(s, u) {
     // Retry without avoiding units before declaring no route.
     const r2 = goal >= 0 ? routeTo(s, u, goal, base) : null;
     if (!r2) {
+      // A Worker whose node is reachable but has no free cell keeps its order and waits. If it became idle,
+      // EXPAND would stay valid and Turtle would repeat it in every phase.
+      if (u.order.type === 'harvest' && distanceField(base, [u.cell])[u.order.node] >= 0) { u.route = []; u.waitCount = 0; return 'ok'; }
       u.route = []; u.order = null; u.waitCount = 0;
       log(s, 'route', `${label(u)} has no route; it is now idle.`, u.owner);
       return 'no_route';
@@ -365,7 +368,8 @@ export function startPhase(s) {
     const u = spawn(s, e.training, p, cell);
     pl.stats.unitsTrained++;
     log(s, 'train', `${label(u)} trained.`, p);
-    e.training = null;
+    e.queue--;
+    if (e.queue <= 0) e.training = null;   // one unit per owner phase, the rest stays queued
   }
   // Route re-validation at the start of the owner's phase (FR-PF-05).
   for (const u of own(s, p).filter(isUnit).sort((a, b) => a.id - b.id)) {
@@ -552,13 +556,13 @@ export function trainAt(s, p, st) {
   const kind = st.kind === 'base' ? 'worker' : st.kind === 'barracks' ? 'soldier' : null;
   if (!kind) return reject(REASONS.INVALID_TARGET, 'Towers cannot train units.');
   if (st.building) return reject(REASONS.INVALID_TARGET, 'The structure is still under construction.');
-  if (st.training) return reject(REASONS.INVALID_TARGET, 'This structure is already training a unit.');
   const spec = s.cfg.units[kind];
   if (s.players[p].gold < spec.cost) return reject(REASONS.NOT_ENOUGH_GOLD, `A ${kind} costs ${spec.cost} Gold.`);
   if (countKind(s, p, kind) >= spec.limit) return reject(REASONS.LIMIT_REACHED, `At most ${spec.limit} ${kind}s.`);
   s.players[p].gold -= spec.cost;
   st.training = kind;
-  return { ok: true, text: `${label(st)} trains a ${kind} (-${spec.cost} Gold), ready next phase.` };
+  st.queue++;
+  return { ok: true, text: `${label(st)} trains a ${kind} (-${spec.cost} Gold), ${st.queue > 1 ? `${st.queue} in the queue` : 'ready next phase'}.` };
 }
 
 export function setOrder(s, u, order, route) {

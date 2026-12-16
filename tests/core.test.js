@@ -284,3 +284,35 @@ test('stored routes are re-validated and re-planned after a cell becomes blocked
     if (r === 'replanned') assert.ok(!w.route.includes(mid));
   }
 });
+
+test('training queue: several orders are accepted, one unit appears per owner phase (W-01)', () => {
+  const s = createMatch(cfg, 7);
+  s.players[0].gold = 1000;
+  for (let i = 0; i < 3; i++) assert.equal(issueCommand(s, 0, { type: 'train', structureId: s.baseIds[0] }).ok, true);
+  assert.equal(s.players[0].gold, 850);
+  assert.equal(countKind(s, 0, 'worker'), 6);           // queued units count towards the limit
+  for (const living of [4, 5, 6, 6]) {
+    endPhase(s); endPhase(s);
+    assert.equal(own(s, 0, 'worker').length, living);
+  }
+  assert.equal(baseOf(s, 0).training, null);
+});
+
+test('BUILD uses a harvesting Worker when none is idle (W-09)', () => {
+  const s = createMatch(cfg, 2);
+  s.players[0].gold = 1000;
+  const nodes = [...s.map.terrain.keys()].filter(i => s.map.terrain[i] === T.RESOURCE);
+  for (const w of own(s, 0, 'worker')) w.order = { type: 'harvest', node: nodes[0] };
+  assert.equal(actionMask(s, 0)[A.EXPAND], 0);
+  assert.equal(actionMask(s, 0)[A.BUILD_BARRACKS], 1);
+  assert.equal(applyStrategicAction(s, A.BUILD_BARRACKS).invalid, false);
+  assert.equal(own(s, 0, 'worker').filter(w => w.order?.type === 'build').length, 1);
+});
+
+test('Turtle builds, trains and attacks against both other scripts (W-09, W-10)', () => {
+  for (const other of ['random-valid', 'rush']) for (const seed of [1, 2, 3]) {
+    const a = playMatch(cfg, seed, ['turtle', other]).actions.filter((_, i) => i % 2 === 0);
+    assert.ok(a.includes(A.BUILD_TOWER) && a.includes(A.BUILD_BARRACKS), `builds, seed ${seed} vs ${other}`);
+    assert.ok(a.includes(A.ATTACK_BASE), `attacks, seed ${seed} vs ${other}`);
+  }
+});

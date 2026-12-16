@@ -69,7 +69,7 @@ export const TRACE = [
 ];
 
 export const DEVIATIONS = [
-  ['W-01', 'Training queue', 'A structure trains one unit at a time; a second train order while one is pending is rejected with INVALID_TARGET. The SRS does not state a per-structure queue size.'],
+  ['W-01', 'Training queue', 'A structure can hold several queued units; one appears per owner phase. Queued units count towards the limits. The SRS does not state a per-structure queue size.'],
   ['W-02', 'Build cancellation', 'If a build site becomes invalid before the Worker arrives, or the order is replaced, the cost is refunded and logged. The SRS does not define cancellation. Gold is lost if the Worker dies.'],
   ['W-03', 'Spawn fallback', 'If all cells next to a structure are taken, the unit appears on the nearest free cell within route distance 2; only if none exists is training delayed (FR-GC-17). Without this, Barracks next to the Base often blocked training permanently.'],
   ['W-04', 'Observation divisors', '"Gold left in nodes" is divided by the total initial node Gold (18,000) instead of 1,000 so the feature is not always clipped to 1. Income uses the Gold divisor 1,000. FR-RL-14 allows configured divisors.'],
@@ -77,6 +77,8 @@ export const DEVIATIONS = [
   ['W-06', 'Map generator', 'Obstacle density (12%) and wall segment shapes are prototype choices. Starting nodes are placed next to the starting Workers so harvesting starts immediately.'],
   ['W-07', 'Pause', 'Turn-based human phases need no clock; pause/resume is available in spectator mode. A quit confirmation is replaced by Restart.'],
   ['W-08', 'Browser scope', 'The SRS lists web deployment as out of scope for the System. This site is a separate educational prototype and does not replace the Python / Pygame / Gymnasium implementation.'],
+  ['W-09', 'Builder', 'BUILD actions may use a harvesting Worker if none is idle (SRS Table 9 asks for an idle one). A Worker waiting for a free cell next to its node is not idle. Otherwise Turtle repeats EXPAND and can fail to build.'],
+  ['W-10', 'Attack conditions', 'Rush and Turtle count queued Soldiers towards their 3 and 8 (SRS Table 11: "has at least"). Otherwise Soldiers crowding the Barracks can stop training below the threshold, and Turtle never attacks.'],
 ];
 
 const PACK = [

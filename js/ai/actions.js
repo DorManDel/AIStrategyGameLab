@@ -14,8 +14,8 @@ export const ACTION_INFO = [
   { name: 'WAIT', effect: 'End the phase without a new order; existing routes continue.', valid: 'always valid' },
   { name: 'TRAIN_WORKER', effect: 'Base trains one Worker.', valid: 'Gold ≥ cost; Worker limit (12) not reached' },
   { name: 'TRAIN_SOLDIER', effect: 'A Barracks trains one Soldier.', valid: 'Barracks exists; Gold ≥ cost; Soldier limit (12) not reached' },
-  { name: 'BUILD_BARRACKS', effect: 'An idle Worker builds a Barracks near the Base.', valid: 'Gold ≥ cost; idle Worker; limit not reached' },
-  { name: 'BUILD_TOWER', effect: 'An idle Worker builds a Tower on the approach to the Base.', valid: 'Gold ≥ cost; idle Worker; limit not reached' },
+  { name: 'BUILD_BARRACKS', effect: 'A Worker (idle first, else harvesting) builds a Barracks near the Base.', valid: 'Gold ≥ cost; idle or harvesting Worker; limit not reached' },
+  { name: 'BUILD_TOWER', effect: 'A Worker (idle first, else harvesting) builds a Tower on the approach to the Base.', valid: 'Gold ≥ cost; idle or harvesting Worker; limit not reached' },
   { name: 'EXPAND', effect: 'Idle Workers go to the nearest resource node with fewer than 2 Workers and harvest.', valid: 'such a reachable node exists' },
   { name: 'ATTACK_UNITS', effect: 'Soldiers move to and attack the nearest enemy unit.', valid: 'at least 1 Soldier; target reachable' },
   { name: 'ATTACK_BASE', effect: 'Soldiers move to and attack the enemy Base.', valid: 'at least 1 Soldier; route exists' },
@@ -77,7 +77,7 @@ function siteByDistance(s, p, rank) {
   const order = [];
   for (let i = 0; i < rank.length; i++) if (rank[i] > 0 && isFree(s, i, occ)) order.push(i);
   order.sort((a, b) => rank[a] - rank[b] || a - b);
-  const workers = own(s, p, 'worker').filter(isIdleWorker);
+  const workers = builders(s, p);
   for (const c of order.slice(0, 40)) {
     if (!basesAreConnected(s, c)) continue;
     if (workers.some(w => reachableAdjacent(s, w, c))) return c;
@@ -91,10 +91,16 @@ function reachableAdjacent(s, w, site) {
   return neighbours(site, s.map.width, s.map.height).some(c => c !== site && dist[c] > 0 && s.map.terrain[c] !== T.OBSTACLE);
 }
 
-/** Idle Worker nearest to a site by route length, ties by lowest ID. */
+/** Workers that may build: the idle ones or, if none is idle, the harvesting ones (deviation W-09). */
+function builders(s, p) {
+  const all = own(s, p, 'worker'), idle = all.filter(isIdleWorker);
+  return idle.length ? idle : all.filter(w => w.order?.type === 'harvest');
+}
+
+/** Builder nearest to a site by route length, ties by lowest ID. */
 function workerFor(s, p, site) {
   const dist = distanceField(pathGrid(s), [site]);
-  const ws = own(s, p, 'worker').filter(isIdleWorker).filter(w => dist[w.cell] > 0);
+  const ws = builders(s, p).filter(w => dist[w.cell] > 0);
   ws.sort((a, b) => dist[a.cell] - dist[b.cell] || a.id - b.id);
   return ws[0] || null;
 }
@@ -134,16 +140,16 @@ export function actionMask(s, p) {
   const pl = s.players[p];
   const cfg = s.cfg;
   const soldiers = own(s, p, 'soldier');
-  const idleWorker = own(s, p, 'worker').some(isIdleWorker);
+  const builder = builders(s, p).length > 0;
   const base = baseOf(s, p);
   const barracks = own(s, p, 'barracks').filter(b => !b.building);
   const m = new Array(10).fill(0);
   m[A.WAIT] = 1;
   if (s.result || !base || !baseOf(s, opponent(p))) return m;
-  m[A.TRAIN_WORKER] = +(base && !base.training && pl.gold >= cfg.units.worker.cost && countKind(s, p, 'worker') < cfg.units.worker.limit);
-  m[A.TRAIN_SOLDIER] = +(barracks.some(b => !b.training) && pl.gold >= cfg.units.soldier.cost && countKind(s, p, 'soldier') < cfg.units.soldier.limit);
-  m[A.BUILD_BARRACKS] = +(pl.gold >= cfg.structures.barracks.cost && idleWorker && countKind(s, p, 'barracks') < cfg.structures.barracks.limit && barracksSite(s, p) >= 0);
-  m[A.BUILD_TOWER] = +(pl.gold >= cfg.structures.tower.cost && idleWorker && countKind(s, p, 'tower') < cfg.structures.tower.limit && towerSite(s, p) >= 0);
+  m[A.TRAIN_WORKER] = +(pl.gold >= cfg.units.worker.cost && countKind(s, p, 'worker') < cfg.units.worker.limit);
+  m[A.TRAIN_SOLDIER] = +(barracks.length > 0 && pl.gold >= cfg.units.soldier.cost && countKind(s, p, 'soldier') < cfg.units.soldier.limit);
+  m[A.BUILD_BARRACKS] = +(pl.gold >= cfg.structures.barracks.cost && builder && countKind(s, p, 'barracks') < cfg.structures.barracks.limit && barracksSite(s, p) >= 0);
+  m[A.BUILD_TOWER] = +(pl.gold >= cfg.structures.tower.cost && builder && countKind(s, p, 'tower') < cfg.structures.tower.limit && towerSite(s, p) >= 0);
   m[A.EXPAND] = +(expandPlan(s, p).length > 0);
   const grid = pathGrid(s);
   m[A.ATTACK_UNITS] = +(soldiers.length > 0 && soldiers.some(u => nearestEnemyUnit(s, u, grid)));
@@ -176,7 +182,7 @@ export function applyStrategicAction(s, action, mode = 'deploy') {
     case A.WAIT: text = 'WAIT'; break;
     case A.TRAIN_WORKER: text = trainAt(s, p, baseOf(s, p)).text; break;
     case A.TRAIN_SOLDIER: {
-      const b = own(s, p, 'barracks').filter(x => !x.building && !x.training).sort((x, y) => x.id - y.id)[0];
+      const b = own(s, p, 'barracks').filter(x => !x.building).sort((x, y) => x.id - y.id)[0];
       text = trainAt(s, p, b).text; break;
     }
     case A.BUILD_BARRACKS:

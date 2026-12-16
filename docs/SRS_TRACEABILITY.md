@@ -27,7 +27,7 @@ Release: R0.1 + R0.2 + R0.3 (browser prototype). References point to SRS v1.8 se
 
 ## Deviations and interpretations
 
-- **W-01 Training queue.** One unit in training per structure; a second order is rejected with `INVALID_TARGET`. The SRS does not specify a queue size.
+- **W-01 Training queue.** A structure can hold several queued units; one appears per owner phase, and queued units count towards the limits. The SRS does not specify a queue size.
 - **W-02 Build cancellation.** Cost is refunded if the site becomes invalid before construction starts or the order is replaced. Lost if the Worker dies.
 - **W-03 Spawn fallback.** If all cells next to a structure are occupied, the unit appears on the nearest free cell within route distance 2; otherwise training is delayed (FR-GC-17). Without it, a Barracks next to the Base frequently blocked training forever.
 - **W-04 Observation divisors.** "Gold left in nodes" is divided by the total initial node Gold (18,000) so it is not always clipped. FR-RL-14 allows configured divisors.
@@ -35,11 +35,13 @@ Release: R0.1 + R0.2 + R0.3 (browser prototype). References point to SRS v1.8 se
 - **W-06 Map generator.** 12% obstacle density in mirrored wall segments; the two near resource nodes touch the starting Worker cells.
 - **W-07 Pause / quit.** Human phases need no clock; pause and resume exist in spectator mode; Restart replaces quit-with-confirmation.
 - **W-08 Web scope.** The SRS lists web deployment as out of scope for the System; this site is an educational companion only.
+- **W-09 Builder.** BUILD actions may use a harvesting Worker if none is idle (Table 9 asks for an idle Worker). A Worker whose node is reachable but has no free cell keeps its order and waits, so it is not idle. Otherwise Turtle repeats EXPAND and can fail to build.
+- **W-10 Attack conditions.** Rush and Turtle count queued Soldiers towards their 3 and 8 (Table 11 says "has at least"). Otherwise Soldiers crowding the Barracks can stop training below the threshold, and Turtle never attacks.
 
 ## Known limitations
 
 - No trained agent, Gymnasium environment or Stable-Baselines3 in the browser; Q-values come from random weights and are labelled synthetic.
 - The proposed M1–M12 module names (other than M5 Pathfinding and M6 Gymnasium Adapter) are reconstructed for this site and may differ from the team's SDD.
-- Game balance is not established. In the prototype tournament Random-Valid currently beats Rush and Turtle on score.
+- Game balance is not established. In 40 matches per pair (seeds 1-20, both sides) Random-Valid beat Rush and Turtle every time, and Turtle beat Rush every time.
 - No replay files, save/load, predefined maps, JPS or YAML validation.
 - Timing in the Pathfinding Lab uses the browser's coarsened clock and batched runs; it is an indication, not an NFR-P-01 measurement on the reference machine.

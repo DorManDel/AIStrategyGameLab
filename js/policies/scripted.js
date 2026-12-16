@@ -37,7 +37,7 @@ export const POLICIES = {
       return firstValid(mask, [
         [() => countKind(s, p, 'barracks') === 0, A.BUILD_BARRACKS],
         [() => countKind(s, p, 'worker') < 4, A.TRAIN_WORKER],
-        [() => own(s, p, 'soldier').length >= 3, A.ATTACK_BASE],
+        [() => countKind(s, p, 'soldier') >= 3, A.ATTACK_BASE],   // queued Soldiers count too (W-10)
         [() => true, A.TRAIN_SOLDIER],
       ]);
     },
@@ -58,7 +58,7 @@ export const POLICIES = {
         [() => countKind(s, p, 'tower') < 2, A.BUILD_TOWER],
         [() => countKind(s, p, 'barracks') === 0, A.BUILD_BARRACKS],
         [() => countKind(s, p, 'soldier') < 8, A.TRAIN_SOLDIER],
-        [() => soldiers >= 8, A.ATTACK_BASE],
+        [() => countKind(s, p, 'soldier') >= 8, A.ATTACK_BASE],   // queued Soldiers count too (W-10)
         [() => mem.attacked && soldiers < 3, A.RETREAT],
       ]);
       if (a === A.ATTACK_BASE) mem.attacked = true;
