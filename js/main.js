@@ -2,6 +2,9 @@
 
 import { $, $$, icon, installTooltips, bus } from './ui/dom.js';
 import { initPlayground } from './ui/playground.js';
+import { loadStoredModel } from './ai/model-store.js';
+
+loadStoredModel();   // a model trained in an earlier visit becomes available as an opponent
 
 const VIEWS = [
   { id: 'playground', label: 'Playground', icon: 'grid', load: async el => initPlayground(el, app) },
@@ -16,7 +19,7 @@ export const app = {
   view: null,
   match: null,
   policies: [null, 'turtle'],
-  settings: { seed: 7, opponent: 'random-valid', dynamic: true, spectator: false, p1policy: 'rush', speed: 2 },
+  settings: { seed: 7, opponent: 'random-valid', dynamic: true, spectator: false, p1policy: 'rush', speed: 2, turnLimit: 200 },
   bus,
   loaded: new Map(),
 };

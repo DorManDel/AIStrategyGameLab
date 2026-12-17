@@ -48,7 +48,7 @@ export function initPlayground(root, app) {
   function newMatch() {
     clearTimeout(ui.timer); ui.running = false;
     const st = app.settings;
-    const cfg = makeConfig({ dynamicObstacles: { enabled: st.dynamic } });
+    const cfg = makeConfig({ dynamicObstacles: { enabled: st.dynamic }, match: { turnLimit: st.turnLimit || 200 } });
     app.match = createMatch(cfg, st.seed, { controllers: st.spectator ? ['ai', 'ai'] : ['human', 'ai'] });
     app.policies = [st.spectator ? st.p1policy : null, st.opponent];
     Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null, multi: false });
@@ -409,7 +409,7 @@ export function initPlayground(root, app) {
       const name = you ? 'You' : pl.controller === 'human' ? `Player ${p + 1}` : POLICIES[app.policies[p]]?.name || 'AI';
       const hp = base ? base.hp : 0;
       return `<div class="hud-p ${s.active === p && !s.result ? 'active' : ''}" style="--c:${COLORS.p[p]}" data-tip="Player ${p + 1}${pl.controller === 'ai' ? ' · scripted opponent (fixed rules, not a trained model)' : ''}\nScore ${score(s, p).toFixed(0)} = Base HP + 0.5 × unit and structure value + 0.02 × Gold\nBarracks ${countKind(s, p, 'barracks')}/2 · Towers ${countKind(s, p, 'tower')}/3">
-        <div class="hud-name"><span class="dot"></span><b>${esc(name)}</b>${pl.controller === 'ai' ? '<span class="tiny dim">scripted</span>' : ''}</div>
+        <div class="hud-name"><span class="dot"></span><b>${esc(name)}</b>${pl.controller === 'ai' ? `<span class="tiny dim">${POLICIES[app.policies[p]]?.trained ? 'trained DQN' : 'scripted'}</span>` : ''}</div>
         <div class="hud-stats">
           <span class="g" data-tip="Gold (income last phase: +${pl.lastIncome})">${icon('gold')}${pl.gold}<i class="inc">+${pl.lastIncome}</i></span>
           <span data-tip="Workers (incl. queued) / 12">${icon('worker')}${countKind(s, p, 'worker')}</span>
@@ -441,7 +441,7 @@ export function initPlayground(root, app) {
   function coach(s) {
     const me = humanSide();
     if (s.result) return { tone: 'ok', text: 'The match is over. Start a new one from the result card or the setup button.' };
-    if (me < 0) return { tone: 'info', text: `Spectating: ${POLICIES[app.policies[0]].name} (blue) against ${POLICIES[app.policies[1]].name} (red). Both are scripted rule-based policies.`, spectator: true };
+    if (me < 0) return { tone: 'info', text: `Spectating: ${POLICIES[app.policies[0]].name} (blue) against ${POLICIES[app.policies[1]].name} (red). ${[0, 1].some(p => POLICIES[app.policies[p]]?.trained) ? 'Browser DQN is the network trained in this browser; the other side is a scripted policy.' : 'Both are scripted rule-based policies.'}`, spectator: true };
     if (s.active !== me || ui.aiBusy) return { tone: 'wait', text: `${POLICIES[app.policies[s.active]]?.name || 'The opponent'} is playing its phase…` };
     const left = commandsLeft(s, me);
     if (ui.mode.startsWith('build')) return { tone: 'info', text: `Tap a <b>green</b> cell for the ${ui.mode === 'build-tower' ? 'Tower' : 'Barracks'}. The nearest Worker walks there and builds it. Esc or the button again cancels.` };
@@ -479,7 +479,7 @@ export function initPlayground(root, app) {
   function renderDock(s) {
     const el = $('#pg-dock', root);
     const me = humanSide();
-    if (me < 0) { el.innerHTML = `<p class="small" style="margin:0">Spectator mode: both sides are scripted. Use Play / Step above the board, or open the setup to play yourself.</p>`; return; }
+    if (me < 0) { el.innerHTML = `<p class="small" style="margin:0">Spectator mode: ${[0, 1].some(p => POLICIES[app.policies[p]]?.trained) ? 'the browser-trained DQN plays a scripted policy' : 'both sides are scripted'}. Use Play / Step above the board, or open the setup to play yourself.</p>`; return; }
     const pl = s.players[me], limit = commandLimit(s, me);
     const left = s.active === me ? commandsLeft(s, me) : limit;
     const none = !canCommand() ? 'Wait for your phase' : left <= 0 ? 'All 3 orders used — press End Phase' : '';
@@ -584,7 +584,7 @@ export function initPlayground(root, app) {
     }).join('');
     el.innerHTML = `<summary>${icon('brain')} Opponent's strategic action ${icon('chev', 'chev')}</summary><div class="log-list" style="max-height:none">
       ${rows || '<p class="small">The scripted opponent picks one of 10 strategic actions per phase (1 order), and the Action Executor turns it into orders for many units.</p>'}
-      <p class="tiny dim" style="margin:8px 0 0">Scripted rule-based policy (SRS Table 11), not a trained model. <a href="#ai">AI Lab →</a></p></div>`;
+      <p class="tiny dim" style="margin:8px 0 0">${Object.values(app.policies).some(id => POLICIES[id]?.trained) ? 'Includes the DQN trained in this browser (not the project\'s SB3 model).' : 'Scripted rule-based policy (SRS Table 11), not a trained model.'} <a href="#ai">AI Lab →</a></p></div>`;
   }
 
   function renderLog(s) {
@@ -694,6 +694,9 @@ export function initPlayground(root, app) {
 
   function syncSetup() {
     const st = app.settings;
+    const opts = Object.entries(POLICIES).map(([id, p]) => `<option value="${id}">${esc(p.name)}${p.trained ? ' (trained here)' : ''}</option>`).join('');
+    $('#pg-opp', root).innerHTML = opts; $('#pg-p1pol', root).innerHTML = opts;
+    $('#pg-turns', root).value = String(st.turnLimit || 200);
     $('#pg-seed', root).value = st.seed; $('#pg-opp', root).value = st.opponent; $('#pg-dyn', root).checked = st.dynamic;
     $('#pg-spectator', root).checked = st.spectator; $('#pg-p1pol', root).value = st.p1policy; $('#pg-routes', root).checked = ui.showRoutes;
     $('#pg-p1pol-wrap', root).style.display = st.spectator ? '' : 'none';
@@ -705,6 +708,7 @@ export function initPlayground(root, app) {
     st.dynamic = $('#pg-dyn', root).checked;
     st.spectator = $('#pg-spectator', root).checked;
     st.p1policy = $('#pg-p1pol', root).value;
+    st.turnLimit = +$('#pg-turns', root).value || 200;
   }
 
   document.addEventListener('keydown', ev => {
@@ -765,6 +769,7 @@ function template() {
         <div class="field"><label for="pg-seed">Map seed</label>
           <div class="row" style="flex-wrap:nowrap"><input class="input mono" id="pg-seed" type="number" min="0" value="7"><button class="btn icon" id="pg-dice" data-tip="Random seed">${icon('dice')}</button></div></div>
         <div class="field"><label for="pg-opp">Opponent (Player 2)</label><select class="input" id="pg-opp">${opts}</select></div>
+        <div class="field"><label for="pg-turns">Match length</label><select class="input" id="pg-turns"><option value="200">200 turns (SRS)</option><option value="100">100 turns</option><option value="50">50 turns (quick)</option></select></div>
         <label class="toggle" data-tip="Every 5th turn up to 3 cells toggle between open and obstacle (FR-MP-03)"><input type="checkbox" id="pg-dyn" checked>Dynamic obstacles</label>
         <label class="toggle"><input type="checkbox" id="pg-routes" checked>Show unit routes</label>
         <label class="toggle" data-tip="Watch two scripted opponents play each other"><input type="checkbox" id="pg-spectator">Spectator mode</label>

@@ -34,13 +34,27 @@ Release: R0.1 + R0.2 + R0.3 (browser prototype). References point to SRS v1.8 se
 - **W-05 Tower site ranking.** Manhattan distance to the closest enemy unit's A* route to the Base, then distance to the own Base, then cell index.
 - **W-06 Map generator.** 12% obstacle density in mirrored wall segments; the two near resource nodes touch the starting Worker cells.
 - **W-07 Pause / quit.** Human phases need no clock; pause and resume exist in spectator mode; Restart replaces quit-with-confirmation.
+- **W-11 Browser training settings.** 50-turn matches, learning rate 5e-4, 50k replay buffer, Double DQN and masked exploration by default, so learning shows within minutes. Each can be switched back to the SRS values (200 turns, 1e-4, mask off = FR-RL-05).
+- **W-12 Undo.** Human orders can be undone until End Phase; the state before the order is restored and later orders are re-applied. Not defined in the SRS.
 - **W-08 Web scope.** The SRS lists web deployment as out of scope for the System; this site is an educational companion only.
 - **W-09 Builder.** BUILD actions may use a harvesting Worker if none is idle (Table 9 asks for an idle Worker). A Worker whose node is reachable but has no free cell keeps its order and waits, so it is not idle. Otherwise Turtle repeats EXPAND and can fail to build.
 - **W-10 Attack conditions.** Rush and Turtle count queued Soldiers towards their 3 and 8 (Table 11 says "has at least"). Otherwise Soldiers crowding the Barracks can stop training below the threshold, and Turtle never attacks.
 
+## Browser DQN — measured runs (W-11 settings)
+
+Node 22, 40,000 steps against Random-Valid, 50-turn matches, Double DQN, masked exploration, evaluation every 2,500 steps on 10 validation seeds, best checkpoint re-checked on 40 matches. Draws count as half a win; brackets are 95% Wilson intervals.
+
+| Training seed | Best checkpoint | Validation (40, seeds 10001–10040) | Test (40, seeds 20001–20040) | Time |
+|---|---|---|---|---|
+| 1 | step 35,000 | 85% [71–93%] | 82% [68–91%] | 133 s |
+| 2 | step 40,000 | 78% [62–88%] | 70% [55–82%] | 153 s |
+
+With the SRS settings (200-turn matches, invalid → WAIT + penalty) 50,000 steps were not enough: the greedy policy collapsed to WAIT and won 0–40% of 10 validation matches. The horizon of 200 decisions per episode leaves only about 250 episodes in that budget.
+
 ## Known limitations
 
-- No trained agent, Gymnasium environment or Stable-Baselines3 in the browser; Q-values come from random weights and are labelled synthetic.
+- The browser DQN (`js/ai/dqn-trainer.js`) is a small JavaScript re-implementation for teaching. It is not the project's Stable-Baselines3 training, uses browser settings (W-11), and its results are not the project's results. Gymnasium and SB3 do not run in the browser.
+- Plain DQN is unstable: the training win rate can rise and then collapse, so the trainer keeps the best validation checkpoint. Results vary with the training seed (see the measured runs below).
 - The proposed M1–M12 module names (other than M5 Pathfinding and M6 Gymnasium Adapter) are reconstructed for this site and may differ from the team's SDD.
 - Game balance is not established. In 40 matches per pair (seeds 1-20, both sides) Random-Valid beat Rush and Turtle every time, and Turtle beat Rush every time.
 - No replay files, save/load, predefined maps, JPS or YAML validation.

@@ -8,18 +8,22 @@ import { advantageInputs, computeReward, potential, baselineOptions } from '../a
 import { makeSyntheticNetwork, forward, maskedArgmax, paramCount, LAYERS } from '../ai/dqn.js';
 import { POLICIES } from '../policies/scripted.js';
 import { $, $$, icon, esc, fitCanvas, fmt, COLORS } from './dom.js';
+import { getModel } from '../ai/model-store.js';
+import { initTrainPanel } from './trainpanel.js';
 
 const GROUP_COLOR = { gold: COLORS.gold, blue: COLORS.p[0], red: COLORS.p[1], purple: COLORS.purple, green: COLORS.green, gray: '#9aa3b8' };
 
 export function initAILab(root, app) {
   root.innerHTML = template();
-  const A = { side: 1, net: makeSyntheticNetwork(7), obs: null, mask: null, acts: null, chosen: 0, loopStep: -1, sim: null };
+  const A = { src: 'synthetic', side: 1, net: makeSyntheticNetwork(7), obs: null, mask: null, acts: null, chosen: 0, loopStep: -1, sim: null };
 
   function compute() {
     const s = app.match;
     A.obs = extractFeatures(s, A.side);
     A.mask = actionMask(s, A.side);
-    A.acts = forward(A.net, A.obs);
+    const m = getModel();
+    if (A.src === 'trained' && !m) A.src = 'synthetic';
+    A.acts = A.src === 'trained' ? m.net.forward(Float32Array.from(A.obs), 1) : forward(A.net, A.obs);
     A.chosen = maskedArgmax(A.acts[A.acts.length - 1], A.mask);
   }
 
@@ -28,7 +32,17 @@ export function initAILab(root, app) {
     compute();
     const s = app.match;
     $('#ai-src', root).innerHTML = `Live Playground state · turn ${s.turn} · phase of Player ${s.active + 1} · map v${s.map.version}${s.result ? ' · match ended' : ''}`;
-    renderFeatures(); renderMask(); renderQ(); drawNet();
+    renderFeatures(); renderMask(); renderQ(); drawNet(); renderQSource();
+  }
+
+  function renderQSource() {
+    const m = getModel(), trained = A.src === 'trained';
+    $$('[data-qsrc]', root).forEach(b => b.classList.toggle('active', b.dataset.qsrc === A.src));
+    $('#ai-qsrc-trained', root).disabled = !m;
+    $('#ai-net-tag', root).innerHTML = trained ? '<span class="tag measured">browser-trained</span>' : '<span class="tag syn">synthetic</span>';
+    $('#ai-q-note', root).innerHTML = trained
+      ? `<div class="notice ok">${icon('check')}<span><b>Browser-trained DQN</b> (${m.meta.steps ? m.meta.steps.toLocaleString('en-US') + ' steps' : 'imported'}${m.meta.opponent ? ', vs ' + esc(m.meta.opponent) : ''}). Trained in this browser with the JavaScript re-implementation — not the project's Stable-Baselines3 model.</span></div>`
+      : `<div class="notice warn">${icon('alert')}<span><b>Synthetic values.</b> The weights are seeded random numbers and have not been trained. Train a model above to see learned Q-values.</span></div>`;
   }
 
   function renderFeatures() {
@@ -201,11 +215,12 @@ export function initAILab(root, app) {
     if (b.dataset.side) { A.side = +b.dataset.side; $$('[data-side]', root).forEach(x => x.classList.toggle('active', x === b)); render(); }
     if (b.id === 'ai-refresh') render();
     if (b.id === 'ai-sim-btn') simulate();
-    if (b.id === 'ai-reseed') { A.net = makeSyntheticNetwork(Math.floor(Math.random() * 1e6)); render(); }
+    if (b.dataset.qsrc) { A.src = b.dataset.qsrc; render(); }
   });
   app.bus.on('decision', () => { if (app.view === 'ai') render(); });
   app.bus.on('match', () => { if (app.view === 'ai') render(); });
   new ResizeObserver(() => { if (A.acts) drawNet(); }).observe($('#ai-net', root));
+  initTrainPanel($('#ai-train', root), app, () => { A.src = getModel() ? 'trained' : 'synthetic'; render(); });
   return { onShow: render };
 }
 
@@ -221,6 +236,8 @@ function template() {
         <p>How the Gymnasium adapter turns the game into a learning problem: one strategic action per phase, a 41-value observation, a validity mask and a shaped reward. Values below are computed live from the Playground match.</p></div>
       <div class="row"><span class="chip-src">SRS 4.5.1–4.5.4</span><span class="chip-src">FR-RL-01..17</span><span class="chip-src">FR-AI-02, FR-AI-07</span><span class="chip-src">DR-01..04</span></div>
     </div>
+
+    <div id="ai-train"></div>
 
     <div class="glass card">
       <div class="card-head"><h2>${icon('arrow')} Agent–environment loop</h2>
@@ -249,13 +266,14 @@ function template() {
 
     <div class="grid-2">
       <div class="glass card">
-        <div class="card-head"><h2>${icon('brain')} DQN network · 41 → 128 → 128 → 10</h2><span class="tag syn">synthetic</span></div>
+        <div class="card-head"><h2>${icon('brain')} DQN network · 41 → 128 → 128 → 10</h2><span id="ai-net-tag"><span class="tag syn">synthetic</span></span></div>
         <canvas id="ai-net" style="width:100%;height:300px;display:block"></canvas>
         <p class="tiny dim" style="margin:6px 0 0">${paramCount().toLocaleString('en-US')} parameters (${LAYERS.join(' → ')}). Hidden layers drawn with 32 of 128 neurons each. Brightness = activation of this forward pass.</p>
       </div>
       <div class="glass card stack">
-        <div class="card-head"><h2>${icon('spark')} Q-values</h2><button class="btn small" id="ai-reseed" data-tip="Draw a new set of random weights">${icon('dice')}New random weights</button></div>
-        <div class="notice warn">${icon('alert')}<span><b>Synthetic values.</b> The weights are seeded random numbers and have not been trained. These are not results of a trained DQN, Gymnasium or Stable-Baselines3 — none of them run in the browser.</span></div>
+        <div class="card-head"><h2>${icon('spark')} Q-values</h2>
+          <div class="btn-group"><button class="btn small active" data-qsrc="synthetic" data-tip="Seeded random weights (never trained)">Random weights</button><button class="btn small" data-qsrc="trained" id="ai-qsrc-trained" data-tip="The DQN trained in this browser (train one above)">Browser-trained</button></div></div>
+        <div id="ai-q-note"></div>
         <div id="ai-q"></div>
         <div class="small" id="ai-choice"></div>
       </div>

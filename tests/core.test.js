@@ -316,3 +316,53 @@ test('Turtle builds, trains and attacks against both other scripts (W-09, W-10)'
     assert.ok(a.includes(A.ATTACK_BASE), `attacks, seed ${seed} vs ${other}`);
   }
 });
+
+test('StrategyEnv follows the Gymnasium step contract (FR-RL-01, FR-RL-05, FR-RL-09)', async () => {
+  const { StrategyEnv } = await import('../js/ai/env.js');
+  const env = new StrategyEnv(makeConfig({ match: { turnLimit: 6 } }), { opponent: 'rush', side: 'alternate', mode: 'training' });
+  for (const side of [0, 1]) {
+    let { obs, info } = env.reset(3);
+    assert.equal(env.side, side);
+    assert.equal(obs.length, 41); assert.equal(info.mask.length, 10);
+    let n = 0, last;
+    while (true) {
+      last = env.step(A.ATTACK_BASE);           // invalid at the start: executed as WAIT and penalised
+      n++;
+      if (n === 1) { assert.equal(last.info.invalid, true); assert.ok(last.reward < 0); }
+      if (last.terminated || last.truncated) break;
+    }
+    assert.equal(last.terminated, true);
+    assert.ok(n <= 6);
+    assert.ok(['win', 'loss', 'draw'].includes(last.info.outcome));
+  }
+});
+
+test('MLP gradients match finite differences', async () => {
+  const { MLP, huber, huberGrad } = await import('../js/ai/nn.js');
+  const net = new MLP([5, 7, 6, 3], 3), B = 4;
+  const x = Float32Array.from({ length: B * 5 }, (_, i) => Math.sin(i * 1.7) * 0.8);
+  const act = [0, 2, 1, 2], y = [0.3, -0.5, 1.2, 0.1];
+  const lossFn = () => { const q = net.forward(x, B).at(-1); let L = 0; for (let k = 0; k < B; k++) L += huber(q[k * 3 + act[k]] - y[k]); return L / B; };
+  const acts = net.forward(x, B), q = acts.at(-1), d = new Float32Array(B * 3);
+  for (let k = 0; k < B; k++) d[k * 3 + act[k]] = huberGrad(q[k * 3 + act[k]] - y[k]);
+  const g = net.backward(acts, d, B);
+  for (let l = 0; l < net.W.length; l++) for (let i = 0; i < net.W[l].length; i += 4) {
+    const old = net.W[l][i], h = 1e-3;
+    net.W[l][i] = old + h; const lp = lossFn(); net.W[l][i] = old - h; const lm = lossFn(); net.W[l][i] = old;
+    const num = (lp - lm) / (2 * h);
+    assert.ok(Math.abs(num - g.gW[l][i]) < 2e-3 + 0.02 * Math.abs(num));
+  }
+});
+
+test('DQN trainer runs, fills the replay buffer and keeps disjoint seeds (DR-05)', async () => {
+  const { DQNTrainer, VALIDATION_SEEDS, TEST_SEEDS } = await import('../js/ai/dqn-trainer.js');
+  const tr = new DQNTrainer({ timesteps: 1500, learningStarts: 200, evalEvery: 1500, evalMatches: 2, turnLimit: 20, bufferSize: 2000 });
+  while (tr.run(500)) { /* train */ }
+  assert.equal(tr.t, 1500);
+  assert.equal(tr.buf.size, 1500);
+  assert.ok(tr.updates > 0 && Number.isFinite(tr.lossAvg));
+  assert.equal(tr.evals.length, 1);
+  assert.ok(tr.best && tr.best.weights.format === 'asgl-mlp-v1');
+  assert.ok(tr.epsilon() <= 0.05 + 1e-9);
+  for (let k = 0; k < 500; k++) { const s = tr.trainingSeed(); assert.ok(!VALIDATION_SEEDS.includes(s) && !TEST_SEEDS.includes(s)); }
+});
