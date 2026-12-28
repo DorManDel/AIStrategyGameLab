@@ -42,3 +42,62 @@ export function loadStoredModel() {
   } catch { /* corrupted or unavailable */ }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Model library: more than one trained model at a time, so two DQNs can play each other.
+// Sources: models/*.json listed in models/index.json (written by tools/train.mjs or python/export_sb3.py)
+// and files added in the browser. Each becomes a policy 'model:<id>'.
+// ---------------------------------------------------------------------------
+
+const library = new Map();      // id -> { net, json, meta }
+const LIB_KEY = 'asgl.dqn.library.v1';
+
+function register(id, json, meta) {
+  if (!json || json.format !== 'asgl-mlp-v1' || json.layers?.[0] !== 41 || json.layers?.at(-1) !== 10) throw new Error(`${id}: not an asgl-mlp-v1 model with 41 inputs and 10 outputs.`);
+  const net = MLP.fromJSON(json);
+  library.set(id, { net, json, meta });
+  POLICIES['model:' + id] = {
+    name: meta.name || id,
+    description: `Trained DQN "${meta.name || id}"${meta.steps ? ', best checkpoint at ' + Number(meta.steps).toLocaleString('en-US') + ' steps' : ''}${meta.opponent ? ', trained vs ' + meta.opponent : ''}${meta.source ? ' (' + meta.source + ')' : ''}. Masked greedy choice (FR-AI-02).`,
+    trained: true,
+    choose(s, p) { return maskedArgmax(net.predict(extractFeatures(s, p)), actionMask(s, p)); },
+  };
+}
+
+export function libraryModels() { return [...library.entries()].map(([id, m]) => ({ id, policy: 'model:' + id, meta: m.meta })); }
+
+/** Add a model file chosen in the browser (kept in localStorage). */
+export function addLibraryModel(json, meta = {}) {
+  const id = 'local-' + (meta.name || 'model').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) + '-' + Date.now().toString(36);
+  register(id, json, meta);
+  try {
+    const all = JSON.parse(localStorage.getItem(LIB_KEY) || '{}'); all[id] = { json, meta };
+    localStorage.setItem(LIB_KEY, JSON.stringify(all));
+  } catch { /* quota: keep in memory */ }
+  return 'model:' + id;
+}
+
+export function removeLibraryModel(id) {
+  library.delete(id); delete POLICIES['model:' + id];
+  try { const all = JSON.parse(localStorage.getItem(LIB_KEY) || '{}'); delete all[id]; localStorage.setItem(LIB_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+}
+
+/** Models shipped with the site (models/index.json) and models added in earlier visits. */
+export async function loadLibrary(base = new URL('../../models/', import.meta.url)) {
+  try {
+    const all = JSON.parse(localStorage.getItem(LIB_KEY) || '{}');
+    for (const [id, { json, meta }] of Object.entries(all)) { try { register(id, json, meta); } catch { /* skip a broken entry */ } }
+  } catch { /* storage unavailable */ }
+  try {
+    const res = await fetch(new URL('index.json', base), { cache: 'no-cache' });
+    if (!res.ok) return libraryModels();
+    const idx = await res.json();
+    for (const m of idx.models || []) {
+      try {
+        const j = await (await fetch(new URL(m.file, base), { cache: 'no-cache' })).json();
+        register(m.file.replace(/\.json$/, ''), j, { ...(j.meta || {}), name: j.meta?.name || m.name });
+      } catch { /* a missing or broken file is skipped */ }
+    }
+  } catch { /* offline or no models folder */ }
+  return libraryModels();
+}

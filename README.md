@@ -34,6 +34,25 @@ Core logic and pathfinding run headless under Node 18+ (no packages needed):
 npm test        # or: node --test tests/*.test.js
 ```
 
+## Long training runs (a window that keeps running)
+
+Two ways, both save the best model to `models/`, and the site lists every model there as a player
+(Playground setup: pick a model for each side, so two trained models can play each other).
+
+```bash
+# JavaScript DQN of the site, several runs in parallel (worker threads); Ctrl+C stops and keeps the checkpoints
+node tools/train.mjs --runs 4 --steps 500000 --opponent random-valid
+
+# Stable-Baselines3 DQN on the same game rules (Python 3.10+): pip install torch stable-baselines3 gymnasium pytest
+cd python
+python -m pytest -q tests              # check_env, the M6 contract, export equals PyTorch
+python train_sb3.py --steps 1000000 --envs 8 --opponent random-valid
+```
+
+`python/strategy_env.py` is a Gymnasium environment that drives the site's own rules through `tools/env-server.mjs`
+(one JSON line per call), so there is one rule set. It is a prototype harness, not the project's Python M6.
+`python/export_sb3.py` turns an SB3 model into the site's `asgl-mlp-v1` file.
+
 ## Structure
 
 ```
@@ -46,6 +65,9 @@ js/ai/                features (41), action mask + executor, reward, env (reset/
 js/policies/          Random-Valid, Rush, Turtle
 js/ui/                views and canvas renderer
 tests/                node:test suites
+tools/                train.mjs (headless DQN), env-server.mjs (rules for Python)
+python/               Gymnasium env over the site's rules, SB3 DQN training, export, pytest
+models/               trained models shown as players (models/index.json)
 docs/                 SRS traceability and deviations
 assets/pack/          visual handoff diagrams (educational reconstructions)
 ```

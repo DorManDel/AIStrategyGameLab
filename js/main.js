@@ -2,9 +2,10 @@
 
 import { $, $$, icon, installTooltips, bus } from './ui/dom.js';
 import { initPlayground } from './ui/playground.js';
-import { loadStoredModel } from './ai/model-store.js';
+import { loadStoredModel, loadLibrary } from './ai/model-store.js';
 
 loadStoredModel();   // a model trained in an earlier visit becomes available as an opponent
+loadLibrary();       // models/ of the site (tools/train.mjs, python/) and models kept in earlier visits: more players
 
 const VIEWS = [
   { id: 'playground', label: 'Playground', icon: 'grid', load: async el => initPlayground(el, app) },

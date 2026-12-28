@@ -1,7 +1,7 @@
 // "Train a DQN in your browser" panel (AI Lab). Drives js/ai/train-worker.js and shows live learning curves.
 
 import { BROWSER_PRESET } from '../ai/dqn-trainer.js';
-import { getModel, setModel, clearModel, loadStoredModel } from '../ai/model-store.js';
+import { getModel, setModel, clearModel, loadStoredModel, addLibraryModel } from '../ai/model-store.js';
 import { POLICIES } from '../policies/scripted.js';
 import { $, icon, esc } from './dom.js';
 
@@ -133,6 +133,7 @@ export function initTrainPanel(el, app, onModel) {
           <button class="btn small primary" id="tr-watch">${icon('eye')}Watch it play</button>
           <button class="btn small" id="tr-play">${icon('sword')}Play against it</button>
           <button class="btn small" id="tr-download">${icon('arrow')}Download model</button>
+          <button class="btn small" id="tr-keep" data-tip="Keep this model as a named player, so a later training does not replace it and two models can play each other (Playground setup)">${icon('layers')}Keep as a player</button>
           <label class="btn small" style="cursor:pointer">${icon('layers')}Load model<input type="file" id="tr-file" accept=".json,application/json" hidden></label>
           <button class="btn small ghost" id="tr-forget">${icon('x')}Forget</button>
         </div>
@@ -156,6 +157,12 @@ export function initTrainPanel(el, app, onModel) {
     if (b.id === 'tr-stop' && T.worker) T.worker.postMessage({ type: 'stop' });
     if (b.id === 'tr-watch') goPlay(true);
     if (b.id === 'tr-play') goPlay(false);
+    if (b.id === 'tr-keep') {
+      const m = getModel(); if (!m) return;
+      const name = prompt('Name of this player', `DQN ${m.meta.steps ? Math.round(m.meta.steps / 1000) + 'k' : ''} vs ${m.meta.opponent || '?'}`.trim());
+      if (name) { addLibraryModel(m.json, { ...m.meta, name }); T.error = null; b.textContent = 'Kept: ' + name; }
+      return;
+    }
     if (b.id === 'tr-forget') { clearModel(); onModel?.(); app.bus.emit('model', null); render(); }
     if (b.id === 'tr-download') {
       const m = getModel();
