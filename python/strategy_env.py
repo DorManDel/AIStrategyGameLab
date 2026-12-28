@@ -34,8 +34,14 @@ class StrategyEnv(gym.Env):
         self.last_mask = np.ones(10, dtype=np.int8)
 
     def _call(self, msg: dict) -> dict:
+        self.send(msg)
+        return self.receive()
+
+    def send(self, msg: dict) -> None:
         self._p.stdin.write(json.dumps(msg) + "\n")
         self._p.stdin.flush()
+
+    def receive(self) -> dict:
         line = self._p.stdout.readline()
         if not line:
             raise RuntimeError("env-server stopped")
@@ -53,13 +59,20 @@ class StrategyEnv(gym.Env):
         super().reset(seed=seed)
         # A given seed is the match seed (reproducible); without one, draw it from the env's np_random.
         match_seed = int(seed) if seed is not None else int(self.np_random.integers(1, 1_000_000))
+        return self.reset_match(match_seed)
+
+    def reset_match(self, match_seed: int):
+        """Start the match with this seed, without touching the env's random generator."""
         out = self._call({"cmd": "reset", "seed": match_seed})
         obs = self._obs(out)
         info = dict(out["info"], action_mask=self.last_mask, map_seed=match_seed)
         return obs, info
 
     def step(self, action):
-        out = self._call({"cmd": "step", "action": int(action)})
+        return self.unpack_step(self._call({"cmd": "step", "action": int(action)}))
+
+    def unpack_step(self, out: dict):
+        """Turn the server's answer to a step into Gymnasium's five values."""
         obs = self._obs(out)
         info = dict(out["info"], action_mask=self.last_mask)
         return obs, float(out["reward"]), bool(out["terminated"]), bool(out["truncated"]), info
@@ -73,6 +86,6 @@ class StrategyEnv(gym.Env):
                 self._p.stdin.write(json.dumps({"cmd": "close"}) + "\n")
                 self._p.stdin.flush()
                 self._p.wait(timeout=5)
-            except Exception:
+            except (OSError, ValueError, subprocess.TimeoutExpired):   # Ctrl+C already ended Node, or it hangs
                 self._p.kill()
         self._p = None

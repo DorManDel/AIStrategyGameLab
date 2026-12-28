@@ -1,114 +1,223 @@
 """Stable-Baselines3 DQN on the site's game. Can run for hours in a terminal window; Ctrl+C stops and saves.
 
-    python train_sb3.py                                   # 1,000,000 steps vs Random-Valid, 8 envs in parallel
-    python train_sb3.py --steps 3000000 --opponent rush --envs 16 --name rush-3m
-    python train_sb3.py --steps 20000 --envs 2 --name smoke     # a quick try
+    python train_sb3.py --name rv-1m                     # 1,000,000 steps vs Random-Valid
+    python train_sb3.py --name rv-1m --resume            # continue after Ctrl+C, a crash or a restart
+    python train_sb3.py --name rv-1m-mask --mask         # the same, without wasting steps on invalid actions
+    python train_sb3.py --steps 20000 --name smoke       # a quick try
 
 Settings follow the project's DQN plan (SRS 4.5.6, SDD A8): MLP 128-128, gamma 0.99, replay buffer, target network,
-epsilon-greedy; invalid actions are executed as WAIT with a penalty (FR-RL-05). Every --eval-every steps the greedy
-policy plays validation seeds (10001-10040, never used for training, DR-05); the best model is kept in
-runs/<name>/best_model.zip and exported to ../models/ for the site.
+epsilon-greedy; invalid actions are executed as WAIT with a penalty (FR-RL-05) unless --mask is given.
+
+Every --eval-every steps the greedy policy plays the validation seeds (10001-10040, never used for training, DR-05).
+The best model is kept in runs/<name>/best_model.zip and exported to ../models/ for the site. When the run is
+complete, that model plays the 100 test seeds once; quote THAT number, because the best of many validation
+results is always a little lucky.
 """
 from __future__ import annotations
 
 import argparse
+import json
+import math
+import sys
+import time
 from pathlib import Path
 
 import numpy as np
 from stable_baselines3 import DQN
 from stable_baselines3.common.callbacks import BaseCallback
-from stable_baselines3.common.vec_env import SubprocVecEnv, DummyVecEnv
 
-from strategy_env import StrategyEnv
 from export_sb3 import export
+from masked_dqn import MaskedDQN
+from node_vec_env import NodeVecEnv
+from run_status import RunStatus
+from strategy_env import StrategyEnv
 
 VALIDATION_SEEDS = list(range(10001, 10041))
-RESERVED = set(VALIDATION_SEEDS) | set(range(20001, 20101))
+TEST_SEEDS = list(range(20001, 20101))
+RESERVED = set(VALIDATION_SEEDS) | set(TEST_SEEDS)
+TRAIN_FREQ = 4            # one gradient step per 4 game steps, whatever the number of parallel games
 
 
+# region games
 class TrainingSeeds(StrategyEnv):
     """Draws training seeds that are never validation or test seeds (DR-05)."""
     def reset(self, *, seed=None, options=None):
-        if seed is None:
-            while True:
-                s = int(self.np_random.integers(1, 1_000_000))
-                if s not in RESERVED:
-                    seed = s
-                    break
-        return super().reset(seed=seed, options=options)
+        if seed is not None:
+            self.np_random = np.random.default_rng(seed)
+        while True:
+            s = int(self.np_random.integers(1, 1_000_000))
+            if s not in RESERVED:
+                return self.reset_match(s)
 
 
-def evaluate(model, opponent: str, turn_limit: int, n: int = 20) -> float:
+def wilson(p: float, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% confidence interval of a win rate p measured on n matches."""
+    mid, half = p + z * z / (2 * n), z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return max(0.0, (mid - half) / (1 + z * z / n)), min(1.0, (mid + half) / (1 + z * z / n))
+
+
+def evaluate(model, opponent: str, turn_limit: int, seeds: list[int]) -> float:
+    """Win rate (a draw counts half) of the greedy policy, valid actions only (FR-AI-02)."""
     env = StrategyEnv(opponent=opponent, turn_limit=turn_limit, mode="eval")
     score = 0.0
     try:
-        for k in range(n):
-            obs, info = env.reset(seed=VALIDATION_SEEDS[k % len(VALIDATION_SEEDS)])
+        for seed in seeds:
+            obs, info = env.reset(seed=seed)
             done = False
             while not done:
                 q = model.q_net(model.q_net.obs_to_tensor(obs)[0]).detach().cpu().numpy()[0]
-                q[info["action_mask"] == 0] = -np.inf                       # masked greedy choice (FR-AI-02)
+                q[info["action_mask"] == 0] = -np.inf
                 obs, _, term, trunc, info = env.step(int(np.argmax(q)))
                 done = term or trunc
-            score += 1.0 if info["outcome"] == "win" else 0.5 if info["outcome"] == "draw" else 0.0
+            score += {"win": 1.0, "draw": 0.5}.get(info["outcome"], 0.0)
     finally:
         env.close()
-    return score / n
+    return score / len(seeds)
+# endregion
+
+
+# region saving and progress
+FIXED = ("opponent", "envs", "turns", "seed", "mask")      # a resumed run keeps these from its first start
+
+
+def save_checkpoint(model, out: Path, best: float, a) -> None:
+    """Everything --resume needs. Each file is replaced only once its new version is complete."""
+    model.save(out / "last_model.tmp.zip")
+    model.save_replay_buffer(out / "replay_buffer.tmp.pkl")
+    (out / "last_model.tmp.zip").replace(out / "last_model.zip")
+    (out / "replay_buffer.tmp.pkl").replace(out / "replay_buffer.pkl")
+    (out / "resume.json").write_text(json.dumps({"best": best, **{k: getattr(a, k) for k in FIXED}}), encoding="utf-8")
 
 
 class EvalAndKeepBest(BaseCallback):
-    def __init__(self, every, out: Path, opponent, turn_limit, name):
+    """Validates, keeps the best model, saves a checkpoint and reports progress."""
+    def __init__(self, a, out: Path, status: RunStatus, best: float):
         super().__init__()
-        self.every, self.out, self.opponent, self.turn_limit, self.name = every, out, opponent, turn_limit, name
-        self.best, self.next = -1.0, every
+        self.a, self.out, self.status, self.best = a, out, status, best
+        self.every = min(a.eval_every, a.steps)
+
+    def _on_training_start(self) -> None:
+        self.next = (self.num_timesteps // self.every + 1) * self.every
+        self.t0, self.n0, self.beat = time.time(), self.num_timesteps, 0.0
+
+    def progress(self) -> dict:
+        rate = (self.num_timesteps - self.n0) / max(1e-9, time.time() - self.t0)
+        left = max(0, self.a.steps - self.num_timesteps)
+        return {"step": self.num_timesteps, "stepsPerSecond": round(rate),
+                "etaMinutes": round(left / rate / 60) if rate else None, "bestWinRate": max(self.best, 0)}
 
     def _on_step(self) -> bool:
+        if time.time() - self.beat > 30:                      # a sign of life for whoever is watching
+            self.beat = time.time()
+            self.status.update("training", **self.progress())
         if self.num_timesteps >= self.next:
             self.next += self.every
-            wr = evaluate(self.model, self.opponent, self.turn_limit)
-            print(f"[eval] step {self.num_timesteps:,}: validation win rate {wr:.0%} (best {max(wr, self.best):.0%})", flush=True)
-            if wr >= self.best:
-                self.best = wr
-                self.model.save(self.out / "best_model.zip")
-                export(str(self.out / "best_model.zip"), f"SB3 {self.name}",
-                       {"steps": self.num_timesteps, "opponent": self.opponent, "opponentId": self.opponent,
-                        "winRate": wr, "turnLimit": self.turn_limit})
+            self.validate()
         return True
+
+    def validate(self) -> None:
+        self.status.update("evaluating", **self.progress())
+        n = self.a.eval_matches
+        wr = evaluate(self.model, self.a.opponent, self.a.turns, VALIDATION_SEEDS[:n])
+        lo, hi = wilson(wr, n)
+        if wr > self.best:
+            self.best = wr
+            self.model.save(self.out / "best_model.zip")
+            export(str(self.out / "best_model.zip"), f"SB3 {self.a.name}",
+                   {"steps": self.num_timesteps, "opponent": self.a.opponent, "opponentId": self.a.opponent,
+                    "winRate": wr, "valWinRate": wr, "valN": n, "valLo": lo, "valHi": hi,
+                    "turnLimit": self.a.turns, "maskTraining": self.a.mask})
+        save_checkpoint(self.model, self.out, self.best, self.a)
+        p = self.progress()
+        self.status.log_eval(step=self.num_timesteps, winRate=wr, lo=lo, hi=hi, matches=n)
+        self.status.update("training", winRate=wr, **p)
+        print(f"[eval] step {self.num_timesteps:,}: validation win rate {wr:.0%} (95% CI {lo:.0%}-{hi:.0%}, "
+              f"best {self.best:.0%}) | {p['stepsPerSecond']} steps/s, about {p['etaMinutes']} min left", flush=True)
+
+
+def keep_awake() -> None:
+    """Windows: no automatic sleep while this process runs. The screen may still turn off."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
+# endregion
+
+
+# region command line
+def parse() -> argparse.Namespace:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--steps", type=int, default=1_000_000, help="total steps, including those before --resume")
+    ap.add_argument("--opponent", default="random-valid")
+    ap.add_argument("--envs", type=int, default=4, help="games played in parallel")
+    ap.add_argument("--turns", type=int, default=200)
+    ap.add_argument("--eval-every", type=int, default=50_000)
+    ap.add_argument("--eval-matches", type=int, default=40, choices=range(1, 41), metavar="1-40")
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--name", default=None)
+    ap.add_argument("--mask", action="store_true", help="train on valid actions only (not the SRS setting)")
+    ap.add_argument("--resume", action="store_true", help="continue this run if it was started before")
+    a = ap.parse_args()
+    a.name = a.name or f"{a.opponent}-{a.steps // 1000}k"
+    return a
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--steps", type=int, default=1_000_000)
-    ap.add_argument("--opponent", default="random-valid")
-    ap.add_argument("--envs", type=int, default=8)
-    ap.add_argument("--turns", type=int, default=200)
-    ap.add_argument("--eval-every", type=int, default=50_000)
-    ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--name", default=None)
-    a = ap.parse_args()
-    name = a.name or f"{a.opponent}-{a.steps // 1000}k"
-    out = Path(__file__).resolve().parent / "runs" / name
+    a = parse()
+    out = Path(__file__).resolve().parent / "runs" / a.name
     out.mkdir(parents=True, exist_ok=True)
+    can_resume = (out / "resume.json").exists()
+    if can_resume and not a.resume:
+        sys.exit(f"Run '{a.name}' already exists. Add --resume to continue it, or choose another --name.")
+    best = -1.0
+    if can_resume:
+        saved = json.loads((out / "resume.json").read_text(encoding="utf-8"))
+        best = saved.pop("best")
+        vars(a).update(saved)
+    keep_awake()
 
-    def make(i):
-        return lambda: TrainingSeeds(opponent=a.opponent, turn_limit=a.turns)
-    Vec = SubprocVecEnv if a.envs > 1 else DummyVecEnv
-    venv = Vec([make(i) for i in range(a.envs)])
+    venv = NodeVecEnv(a.envs, TrainingSeeds, opponent=a.opponent, turn_limit=a.turns)
     venv.seed(a.seed)
-    model = DQN("MlpPolicy", venv, learning_rate=1e-4, buffer_size=100_000, learning_starts=1_000, batch_size=64,
-                gamma=0.99, train_freq=4, target_update_interval=1_000, exploration_fraction=0.2,
-                exploration_final_eps=0.05, policy_kwargs={"net_arch": [128, 128]}, seed=a.seed, verbose=0, device="cpu")
-    cb = EvalAndKeepBest(min(a.eval_every, a.steps), out, a.opponent, a.turns, name)
-    print(f"SB3 DQN: {a.steps:,} steps vs {a.opponent}, {a.envs} env(s). Ctrl+C stops and keeps the best model.", flush=True)
+    Algo = MaskedDQN if a.mask else DQN
+    if can_resume:
+        model = Algo.load(out / "last_model.zip", env=venv, device="cpu")
+        model.load_replay_buffer(out / "replay_buffer.pkl")
+        venv.seed(a.seed + model.num_timesteps)               # new matches, not the first ones again
+        print(f"Continuing from step {model.num_timesteps:,} (best so far {max(best, 0):.0%}).", flush=True)
+    else:
+        # SB3 counts train_freq in calls, and one call plays --envs steps. Without gradient_steps=envs,
+        # 4 parallel games would give the network only a quarter of the planned updates.
+        model = Algo("MlpPolicy", venv, learning_rate=1e-4, buffer_size=100_000, learning_starts=1_000, batch_size=64,
+                     gamma=0.99, train_freq=TRAIN_FREQ, gradient_steps=a.envs, target_update_interval=1_000,
+                     exploration_fraction=0.2, exploration_final_eps=0.05, policy_kwargs={"net_arch": [128, 128]},
+                     seed=a.seed, verbose=0, device="cpu")
+
+    status = RunStatus(out, a.name, targetSteps=a.steps, opponent=a.opponent, turnLimit=a.turns, mask=a.mask)
+    cb = EvalAndKeepBest(a, out, status, best)
+    print(f"SB3 DQN: {a.steps:,} steps vs {a.opponent}, {a.envs} game(s) in parallel. Ctrl+C stops and saves.", flush=True)
     try:
-        model.learn(total_timesteps=a.steps, callback=cb, progress_bar=False)
+        if model.num_timesteps < a.steps:
+            model.learn(total_timesteps=a.steps - model.num_timesteps, callback=cb, reset_num_timesteps=not can_resume)
+        final = {}
+        if (out / "best_model.zip").exists():
+            print("Playing the 100 test seeds with the best model...", flush=True)
+            wr = evaluate(Algo.load(out / "best_model.zip", device="cpu"), a.opponent, a.turns, TEST_SEEDS)
+            lo, hi = wilson(wr, len(TEST_SEEDS))
+            final = {"testWinRate": wr, "testLo": lo, "testHi": hi}
+            print(f"TEST win rate {wr:.0%} (95% CI {lo:.0%}-{hi:.0%}) on 100 unseen matches.")
+        status.update("done", step=model.num_timesteps, **final)
     except KeyboardInterrupt:
-        print("\nStopped.")
+        print("\nStopping, saving...", flush=True)
+        save_checkpoint(model, out, cb.best, a)
+        status.update("stopped", step=model.num_timesteps)
+        print(f"Saved at step {model.num_timesteps:,}. Run the same command with --resume to continue.")
+    except Exception as e:
+        status.update("failed", step=model.num_timesteps, error=f"{type(e).__name__}: {e}"[:300])
+        raise
     finally:
-        model.save(out / "last_model.zip")
         venv.close()
-    print(f"Best validation win rate {cb.best:.0%}. Files in {out}; the site model is in ../models/.")
+    print(f"Best validation win rate {max(cb.best, 0):.0%}. Files in {out}; the site model is in ../models/.")
 
 
 if __name__ == "__main__":
     main()
+# endregion
