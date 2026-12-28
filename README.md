@@ -54,6 +54,12 @@ python train_sb3.py --name rv-1m-mask --mask     # valid actions only + Double D
 On Windows, double-click `python/train.cmd`: it opens its own window, and running it again continues the run.
 At the end, the best model plays the 100 test seeds once. Quote that number, not the best validation result.
 
+### Training that runs itself
+
+`python/auto-train.cmd` runs a league: every round trains a challenger, tests it on new matches, and replaces the champion only
+if it clearly wins. New champions and a table of all rounds (`LEAGUE.md`) go to the branch `auto/league`, never to `main`.
+`python/schedule-nightly.cmd` starts it every night at 01:00 (`schedule-nightly.cmd remove` undoes it).
+
 Each run writes `python/runs/<name>/status.json` (state, step, speed, time left, best win rate) and `history.jsonl`
 (one line per validation), so a dashboard or an agent can follow it without touching the training. To see it on
 [Clawd on Desk](https://github.com/rullerzhou-afk/clawd-on-desk), register a custom HTTP agent there and set

@@ -15,8 +15,10 @@ from strategy_env import StrategyEnv
 
 class NodeVecEnv(VecEnv):
     # region setup
-    def __init__(self, n: int, env_class=StrategyEnv, **kwargs):
-        self.envs = [env_class(**kwargs) for _ in range(n)]
+    def __init__(self, n: int, env_class=StrategyEnv, opponent: str = "random-valid", **kwargs):
+        """`opponent` may be a comma-separated list; the games then share the opponents between them."""
+        names = opponent.split(",")
+        self.envs = [env_class(opponent=names[i % len(names)], **kwargs) for i in range(n)]
         super().__init__(n, self.envs[0].observation_space, self.envs[0].action_space)
     # endregion
 
