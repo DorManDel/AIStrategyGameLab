@@ -46,8 +46,18 @@ node tools/train.mjs --runs 4 --steps 500000 --opponent random-valid
 # Stable-Baselines3 DQN on the same game rules (Python 3.10+): pip install torch stable-baselines3 gymnasium pytest
 cd python
 python -m pytest -q tests              # check_env, the M6 contract, export equals PyTorch
-python train_sb3.py --steps 1000000 --envs 8 --opponent random-valid
+python train_sb3.py --name rv-1m                 # 1,000,000 steps vs Random-Valid; Ctrl+C stops and saves
+python train_sb3.py --name rv-1m --resume        # continue (after a crash: from the last validation)
+python train_sb3.py --name rv-1m-mask --mask     # valid actions only + Double DQN (web option, not the SRS setting)
 ```
+
+On Windows, double-click `python/train.cmd`: it opens its own window, and running it again continues the run.
+At the end, the best model plays the 100 test seeds once. Quote that number, not the best validation result.
+
+Each run writes `python/runs/<name>/status.json` (state, step, speed, time left, best win rate) and `history.jsonl`
+(one line per validation), so a dashboard or an agent can follow it without touching the training. To see it on
+[Clawd on Desk](https://github.com/rullerzhou-afk/clawd-on-desk), register a custom HTTP agent there and set
+`CLAWD_AGENT_ID` to its ID before training.
 
 `python/strategy_env.py` is a Gymnasium environment that drives the site's own rules through `tools/env-server.mjs`
 (one JSON line per call), so there is one rule set. It is a prototype harness, not the project's Python M6.

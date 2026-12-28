@@ -12,6 +12,9 @@ import { makeConfig } from '../js/config.js';
 import { StrategyEnv } from '../js/ai/env.js';
 import { POLICIES } from '../js/policies/scripted.js';
 
+// Ctrl+C reaches every process of the window. Python decides when to stop; this process ends when Python closes stdin.
+process.on('SIGINT', () => {});
+
 let env = null;
 const out = m => process.stdout.write(JSON.stringify(m) + '\n');
 const info = i => ({ mask: i.mask, side: i.side, turn: i.turn, invalid: !!i.invalid, executed: i.executed ?? null,
