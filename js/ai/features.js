@@ -1,5 +1,6 @@
 // M6 FeatureExtractor: 41-value observation (SRS 4.5.2, Table 8, FR-RL-02, FR-RL-14).
 
+import { staticField } from './fields.js';
 import { own, baseOf, opponent, isUnit, isIdleWorker, pathGrid, countKind } from '../core/game.js';
 import { distanceField, neighbours, manhattan } from '../pathfinding/astar.js';
 import { T } from '../core/map.js';
@@ -65,8 +66,8 @@ export function extractFeatures(s, p) {
   const attackMode = soldiers.filter(u => u.order?.type === 'attack').length;
   // Spatial features 20-26 (LLD 5.4): STATIC route lengths to the free cells next to each Base.
   const Ap = freeNb(grid, ownBase?.cell, W, H), Aq = freeNb(grid, enemyBase?.cell, W, H);
-  const fieldAp = Ap.length ? distanceField(grid, Ap) : null;
-  const fieldAq = Aq.length ? distanceField(grid, Aq) : null;
+  const fieldAp = Ap.length ? staticField(s, Ap) : null;
+  const fieldAq = Aq.length ? staticField(s, Aq) : null;
   const d = rlFrom(fieldAq, Ap);                                                    // f20, f21: one call
   const nearestEnemy = rlFrom(fieldAp, own(s, q).filter(isUnit).map(e => e.cell));  // f22
   const nearestSoldier = rlFrom(fieldAq, soldiers.map(u => u.cell));                // f23
@@ -81,7 +82,7 @@ export function extractFeatures(s, p) {
       const md = Math.abs(xs[i][0] - cx) + Math.abs(xs[i][1] - cy);
       if (md < kd || (md === kd && u.cell < k.cell)) { kd = md; k = u; }
     });
-    const fk = distanceField(grid, [k.cell]);
+    const fk = staticField(s, [k.cell]);
     spread = soldiers.reduce((a, u) => a + Math.min(rlFrom(fk, [u.cell]), L), 0) / soldiers.length;
   }
   const nearEnemyBase = soldiers.length ? soldiers.filter(u => rlFrom(fieldAq, [u.cell]) <= NEAR).length / soldiers.length : 0;  // f26

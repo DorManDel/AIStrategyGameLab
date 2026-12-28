@@ -56,7 +56,11 @@ class Heap {
 /**
  * Generator form of A*: yields a snapshot after every expansion so the
  * Pathfinding Lab can step through the search. The final yielded value has done=true.
- * The start cell is always allowed even if blocked (a unit stands on it).
+ * `goal` is one cell or a set (array) of cells (LLD 4.5: goal sets). The heuristic is the
+ * Manhattan distance to the nearest goal. With several goals at the same route length the
+ * lowest cell index wins (SDD 3.2, A6): after the first goal closes at cost d, the search
+ * keeps closing entries with f = d and returns the lowest goal closed at d.
+ * The start cell is always allowed even if blocked (a unit stands on it); blocked goals are skipped.
  */
 export function* astarSteps(grid, start, goal, opts = {}) {
   const { width, height } = grid;
@@ -65,51 +69,61 @@ export function* astarSteps(grid, start, goal, opts = {}) {
   const parent = new Int32Array(n).fill(-1);
   const closed = new Uint8Array(n);
   const inOpen = new Uint8Array(n);
-  const blocked = i => i !== start && i !== goal && grid.isBlocked(i);
-  const goalBlocked = goal !== start && grid.isBlocked(goal) && !opts.allowBlockedGoal;
+  const goalList = (Array.isArray(goal) ? goal : [goal])
+    .filter(c => c === start || !grid.isBlocked(c) || opts.allowBlockedGoal);
+  const goals = new Set(goalList);
+  const blocked = i => i !== start && !goals.has(i) && grid.isBlocked(i);
+  const hOf = i => { let h = Infinity; for (const c of goals) { const d = manhattan(i, c, width); if (d < h) h = d; } return h; };
   const heap = new Heap();
   let expanded = 0;
+  const done = (k) => {
+    const path = [];
+    for (let c = k; c !== -1; c = parent[c]) path.push(c);
+    path.reverse();
+    return { done: true, found: true, path, cost: g[k], goal: k, expanded, closed, inOpen, current: k };
+  };
 
-  if (start === goal) {
-    yield { done: true, found: true, path: [start], cost: 0, expanded: 0, closed, inOpen, current: start };
+  if (goals.has(start)) {
+    yield { done: true, found: true, path: [start], cost: 0, goal: start, expanded: 0, closed, inOpen, current: start };
     return;
   }
-  if (goalBlocked) {
+  if (!goals.size) {
     yield { done: true, found: false, path: null, cost: Infinity, expanded: 0, closed, inOpen, current: -1 };
     return;
   }
 
   g[start] = 0;
-  const h0 = manhattan(start, goal, width);
+  const h0 = hOf(start);
   heap.push({ f: h0, h: h0, i: start });
   inOpen[start] = 1;
+  let best = -1;                           // lowest goal closed at the first goal cost
 
   while (heap.size) {
     const cur = heap.pop();
     const i = cur.i;
     if (closed[i]) continue;               // stale heap entry
     if (cur.f - cur.h > g[i]) continue;
+    if (best >= 0 && cur.f > g[best]) break; // every goal at cost d is closed
     closed[i] = 1; inOpen[i] = 0; expanded++;
 
-    if (i === goal) {
-      const path = [];
-      for (let k = goal; k !== -1; k = parent[k]) path.push(k);
-      path.reverse();
-      yield { done: true, found: true, path, cost: g[goal], expanded, closed, inOpen, current: i };
-      return;
+    if (goals.has(i)) {
+      if (best < 0 || i < best) best = i;
+      if (goals.size === 1) break;         // one goal: no tie possible
+      continue;                            // a goal is not expanded further
     }
     for (const nb of neighbours(i, width, height)) {
       if (closed[nb] || blocked(nb)) continue;
       const ng = g[i] + 1;
       if (ng < g[nb]) {
         g[nb] = ng; parent[nb] = i;
-        const h = manhattan(nb, goal, width);
+        const h = hOf(nb);
         heap.push({ f: ng + h, h, i: nb });
         inOpen[nb] = 1;
       }
     }
     if (opts.trace) yield { done: false, expanded, closed, inOpen, current: i, g, parent };
   }
+  if (best >= 0) { yield done(best); return; }
   yield { done: true, found: false, path: null, cost: Infinity, expanded, closed, inOpen, current: -1 };
 }
 
@@ -117,7 +131,7 @@ export function* astarSteps(grid, start, goal, opts = {}) {
 export function astar(grid, start, goal, opts = {}) {
   let last;
   for (const s of astarSteps(grid, start, goal, { ...opts, trace: false })) last = s;
-  return { found: last.found, path: last.path, cost: last.cost, expanded: last.expanded };
+  return { found: last.found, path: last.path, cost: last.cost, goal: last.goal, expanded: last.expanded };
 }
 
 /**

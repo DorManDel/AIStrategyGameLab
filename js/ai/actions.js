@@ -1,5 +1,6 @@
 // M6 ActionCatalog + ActionExecutor: 10 strategic actions (SRS 4.5.3, Table 9, FR-RL-03..05).
 
+import { staticField } from './fields.js';
 import { ACTIONS, A } from '../config.js';
 import {
   own, baseOf, opponent, isUnit, isIdleWorker, countKind, pathGrid, occupancy, isFree,
@@ -30,14 +31,14 @@ export const ACTION_INFO = [
 /** Barracks: the free cell nearest to the Base that keeps the Bases connected and is reachable. */
 export function barracksSite(s, p) {
   const base = baseOf(s, p);
-  return siteByDistance(s, p, distanceField(pathGrid(s), [base.cell]));
+  return siteByDistance(s, p, staticField(s, [base.cell]));
 }
 
 /** Tower: free cell nearest to the route of the closest enemy unit; else nearest own Base on the way to the enemy Base. */
 export function towerSite(s, p) {
   const base = baseOf(s, p), enemyBase = baseOf(s, opponent(p));
   const grid = pathGrid(s);
-  const fromBase = distanceField(grid, [base.cell]);
+  const fromBase = staticField(s, [base.cell]);
   const enemies = own(s, opponent(p)).filter(isUnit);
   let route = null;
   if (enemies.length) {
@@ -89,7 +90,7 @@ function siteByDistance(s, p, rank) {
   const pending = pendingSites(s);
   const workers = builders(s, p);
   if (!workers.length) return -1;
-  const reach = distanceField(pathGrid(s), workers.map(w => w.cell));
+  const reach = staticField(s, workers.map(w => w.cell));
   const W = s.map.width, H = s.map.height;
   const order = [];
   for (let i = 0; i < rank.length; i++) if (rank[i] > 0 && isFree(s, i, occ) && !pending.has(i)) order.push(i);
@@ -115,7 +116,7 @@ function builders(s, p) {
 
 /** Builder nearest to a site by route length, ties by lowest ID. */
 function workerFor(s, p, site) {
-  const dist = distanceField(pathGrid(s), [site]);
+  const dist = staticField(s, [site]);
   const ws = builders(s, p).filter(w => dist[w.cell] > 0);
   ws.sort((a, b) => dist[a.cell] - dist[b.cell] || a.id - b.id);
   return ws[0] || null;
@@ -132,7 +133,7 @@ function expandPlan(s, p) {
   for (let i = 0; i < s.map.terrain.length; i++) if (s.map.terrain[i] === T.RESOURCE && s.map.gold[i] > 0) nodes.push(i);
   const plan = [];
   for (const w of idle) {
-    const dist = distanceField(grid, [w.cell]);
+    const dist = staticField(s, [w.cell]);
     let best = -1, bd = Infinity;
     for (const n of nodes) {
       if ((counts.get(n) || 0) >= s.cfg.map.maxHarvestersPerNode) continue;
@@ -170,7 +171,7 @@ export function actionMask(s, p) {
   const grid = pathGrid(s);
   m[A.ATTACK_UNITS] = +(soldiers.length > 0 && soldiers.some(u => nearestEnemyUnit(s, u, grid)));
   const enemyBase = baseOf(s, opponent(p));
-  const dist = enemyBase ? distanceField(grid, [enemyBase.cell]) : null;
+  const dist = enemyBase ? staticField(s, [enemyBase.cell]) : null;
   m[A.ATTACK_BASE] = +(soldiers.length > 0 && !!dist && soldiers.some(u => dist[u.cell] > 0));
   m[A.DEFEND] = +(soldiers.length > 0);
   m[A.RETREAT] = +(soldiers.length > 0);

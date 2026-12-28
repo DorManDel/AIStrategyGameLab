@@ -68,3 +68,19 @@ test('a structure under construction is worth 0 in Phi (LLD P-10)', () => {
   }
   assert.ok(advantageInputs(s, 0).T_own > 0);
 });
+
+test('the distance cache hits on an unchanged map and never returns a field of an older version (LLD 4.4)', async () => {
+  const { staticField, cacheStats } = await import('../js/ai/fields.js');
+  const s = createMatch(cfg, 11);
+  const base = own(s, 0, 'base')[0].cell;
+  const h0 = cacheStats.hits;
+  const f1 = staticField(s, [base]);
+  assert.equal(staticField(s, [base]), f1);                 // same goals, same version: a hit
+  assert.equal(cacheStats.hits, h0 + 1);
+  assert.deepEqual([...f1], [...distanceField(pathGrid(s), [base])]);
+  const cell = f1.findIndex((d, i) => d === 3 && s.map.terrain[i] === T.OPEN);
+  s.map.terrain[cell] = T.OBSTACLE; s.map.version++;        // a committed map change
+  const f2 = staticField(s, [base]);
+  assert.notEqual(f2, f1);
+  assert.equal(f2[cell], -1);
+});
