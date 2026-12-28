@@ -1,1 +1,1 @@
-{"models": [{"file": "sb3-rv-1m.json", "name": "SB3 rv-1m", "steps": 100000, "opponent": "random-valid", "winRate": 0.0}]}
+{"models": [{"file": "sb3-rv-1m.json", "name": "SB3 rv-1m", "steps": 150000, "opponent": "random-valid", "winRate": 0.15}]}
