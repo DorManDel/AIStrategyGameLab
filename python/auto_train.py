@@ -39,7 +39,7 @@ NAME = "Champion"
 # region recipes
 RECIPES = [                                  # tried in turn; {champion} becomes the champion's file
     {"name": "improve", "init": True, "opponent": "random-valid,model:{champion}", "lr": 5e-5, "mask": False},
-    {"name": "improve, valid actions", "init": True, "opponent": "random-valid,model:{champion}", "lr": 5e-5, "mask": True},
+    {"name": "improve, mostly Random-Valid", "init": True, "opponent": "random-valid,random-valid,random-valid,model:{champion}", "lr": 2e-5, "mask": False},
     {"name": "fine-tune", "init": True, "opponent": "random-valid", "lr": 2e-5, "mask": False},
     {"name": "fresh start", "init": False, "opponent": "random-valid,model:{champion}", "lr": 1e-4, "mask": True, "longer": 2},
 ]
