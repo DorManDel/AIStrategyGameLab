@@ -14,7 +14,7 @@ export function advantageInputs(s, p) {
     const spec = s.cfg.units[e.kind] || s.cfg.structures[e.kind];
     return a + spec.cost * e.hp / e.maxHp;
   }, 0);
-  const st = e => isStructure(e) && e.kind !== 'base';
+  const st = e => isStructure(e) && e.kind !== 'base' && !e.building;   // under construction: 0 in Phi (P-10)
   return {
     I_own: s.players[p].lastIncome, I_opp: s.players[q].lastIncome,
     V_own: value(p, isUnit), V_opp: value(q, isUnit),

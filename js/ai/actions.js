@@ -72,29 +72,45 @@ export function towerSite(s, p) {
   return siteByDistance(s, p, rank);
 }
 
+/** Cells that a Build order already holds (C-05: can_build is False there). */
+function pendingSites(s) {
+  const out = new Set();
+  for (const w of s.entities) if (w.kind === 'worker' && w.hp > 0 && w.order?.type === 'build') out.add(w.order.site);
+  return out;
+}
+
+/**
+ * Nearest valid site by `rank`, ties by cell index (A5, P-11). Every free cell is a candidate (no cap).
+ * One distance field from the whole builder group answers "a builder reaches a cell next to c" for all
+ * cells (LLD _reaches: STATIC distances are symmetric).
+ */
 function siteByDistance(s, p, rank) {
   const occ = occupancy(s);
-  const order = [];
-  for (let i = 0; i < rank.length; i++) if (rank[i] > 0 && isFree(s, i, occ)) order.push(i);
-  order.sort((a, b) => rank[a] - rank[b] || a - b);
+  const pending = pendingSites(s);
   const workers = builders(s, p);
-  for (const c of order.slice(0, 40)) {
-    if (!basesAreConnected(s, c)) continue;
-    if (workers.some(w => reachableAdjacent(s, w, c))) return c;
+  if (!workers.length) return -1;
+  const reach = distanceField(pathGrid(s), workers.map(w => w.cell));
+  const W = s.map.width, H = s.map.height;
+  const order = [];
+  for (let i = 0; i < rank.length; i++) if (rank[i] > 0 && isFree(s, i, occ) && !pending.has(i)) order.push(i);
+  order.sort((a, b) => rank[a] - rank[b] || a - b);
+  for (const c of order) {
+    if (!neighbours(c, W, H).some(n => reach[n] >= 0)) continue;
+    if (basesAreConnected(s, c)) return c;
   }
   return -1;
 }
 
-function reachableAdjacent(s, w, site) {
-  if (manhattan(w.cell, site, s.map.width) === 1) return true;
-  const dist = distanceField(pathGrid(s), [w.cell]);
-  return neighbours(site, s.map.width, s.map.height).some(c => c !== site && dist[c] > 0 && s.map.terrain[c] !== T.OBSTACLE);
+/** Harvesting: a Harvest order and standing on or next to its node (C-01 `harvesting`). */
+export function isHarvesting(s, w) {
+  return w.order?.type === 'harvest' && manhattan(w.cell, w.order.node, s.map.width) <= 1;
 }
 
-/** Workers that may build: the idle ones or, if none is idle, the harvesting ones (deviation W-09). */
+/** Builders (A5): the idle Workers or, if none is idle, the harvesting ones. A Worker still walking
+ *  to its node is neither, so it never builds (P-07). */
 function builders(s, p) {
   const all = own(s, p, 'worker'), idle = all.filter(isIdleWorker);
-  return idle.length ? idle : all.filter(w => w.order?.type === 'harvest');
+  return idle.length ? idle : all.filter(w => isHarvesting(s, w));
 }
 
 /** Builder nearest to a site by route length, ties by lowest ID. */

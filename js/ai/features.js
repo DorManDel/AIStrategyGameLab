@@ -17,31 +17,41 @@ export const FEATURE_GROUPS = [
 export const FEATURE_NAMES = FEATURE_GROUPS.flatMap(g => g.features);
 
 export const NORMALISATION = [
-  'Gold / 1,000', 'Gold / 1,000', 'Gold per turn / 1,000', 'Gold per turn / 1,000', 'count / 6 nodes', 'Gold / total initial node Gold',
-  'count / 12', 'count / 12', 'count / 12', 'count / 12', 'HP / max army HP', 'HP / max army HP', 'count / 12', 'fraction',
+  'Gold / 1,000', 'Gold / 1,000', 'income / 120 (12 Workers x 10 Gold)', 'income / 120 (12 Workers x 10 Gold)', 'count / 6 nodes', 'Gold / total initial node Gold',
+  'count / 12', 'count / 12', 'count / 12', 'count / 12', 'Soldier HP / (12 x 40)', 'Soldier HP / (12 x 40)', 'count / 12', 'fraction',
   'count / 2', 'count / 3', 'count / 2', 'count / 3', 'HP / 300', 'HP / 300',
-  'route length / (W + H); default 1.0', '0 or 1; default 0', 'route length / (W + H); default 1.0', 'route length / (W + H); default 1.0',
-  'count / 12', 'mean distance / (W + H); default 0', 'fraction; default 0',
+  'route length Base to Base / (W + H); default 1.0', '0 or 1; default 0', 'route length / (W + H); default 1.0', 'route length / (W + H); default 1.0',
+  'Soldiers with route length <= 5 / 12', 'mean route length to the Soldier nearest the centroid / (W + H); default 0', 'fraction with route length <= 5; default 0',
   't / turn limit', 'turns / N', 'obstacles / cells',
   '0 = first mover, 1 = second mover', ...ACTIONS.map(() => '0 or 1'),
 ];
 
 const clip = v => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 
-function armyHp(s, p) { return own(s, p).filter(isUnit).reduce((a, e) => a + e.hp, 0); }
+function armyHp(s, p) { return own(s, p, 'soldier').reduce((a, e) => a + e.hp, 0); }
 
-/** Route length from the cells around `fromCell` to `targetCell` using a distance field from the target. */
-function routeLen(dist, cell) { return dist && dist[cell] > 0 ? dist[cell] : -1; }
+/** Free 4-neighbours of a cell in the STATIC grid (LLD: Ap, Aq; P-05). */
+function freeNb(grid, cell, W, H) { return cell == null ? [] : neighbours(cell, W, H).filter(c => !grid.isBlocked(c)); }
+
+/** rl(starts, goals) with a field already built from the goals: min over reachable starts, Infinity if none (P-06). */
+function rlFrom(field, starts) {
+  let best = Infinity;
+  if (field) for (const c of starts) if (field[c] >= 0 && field[c] < best) best = field[c];
+  return best;
+}
+
+/** Structures on the map, under construction included (features 14-17). */
+const onMap = (s, p, kind) => own(s, p, kind).length;
 
 export function extractFeatures(s, p) {
   const cfg = s.cfg, q = opponent(p);
-  const W = s.map.width, H = s.map.height, WH = W + H;
+  const W = s.map.width, H = s.map.height, L = W + H;
   const G = cfg.observation.goldDivisor;
   const uMax = cfg.units.worker.limit;
-  const maxArmy = cfg.units.worker.limit * cfg.units.worker.hp + cfg.units.soldier.limit * cfg.units.soldier.hp;
+  const incomeMax = cfg.units.worker.limit * cfg.units.worker.harvest;           // SDD A6: income / 120
+  const maxArmy = cfg.units.soldier.limit * cfg.units.soldier.hp;               // SDD A6: Soldiers, 12 x 40
   const grid = pathGrid(s);
   const ownBase = baseOf(s, p), enemyBase = baseOf(s, q);
-
   let freeNodes = 0, goldLeft = 0, obstacles = 0;
   const totalNodeGold = cfg.map.resourceNodes * cfg.map.goldPerNode;
   const harvesters = new Map();
@@ -50,49 +60,48 @@ export function extractFeatures(s, p) {
     if (s.map.terrain[i] === T.RESOURCE && s.map.gold[i] > 0) { goldLeft += s.map.gold[i]; if ((harvesters.get(i) || 0) < cfg.map.maxHarvestersPerNode) freeNodes++; }
     if (s.map.terrain[i] === T.OBSTACLE) obstacles++;
   }
-
-  const soldiers = own(s, p, 'soldier');
+  const soldiers = own(s, p, 'soldier').sort((a, b) => a.id - b.id);
   const enemySoldiers = own(s, q, 'soldier');
   const attackMode = soldiers.filter(u => u.order?.type === 'attack').length;
-
-  const fromOwnBase = ownBase ? distanceField(grid, [ownBase.cell]) : null;
-  const fromEnemyBase = enemyBase ? distanceField(grid, [enemyBase.cell]) : null;
-  // Path between Bases: route length between base-adjacent cells (+2 for stepping into each base).
-  let basePath = -1;
-  if (ownBase && enemyBase) {
-    let best = Infinity;
-    for (const c of neighbours(enemyBase.cell, W, H)) if (fromOwnBase[c] > 0) best = Math.min(best, fromOwnBase[c] + 1);
-    basePath = Number.isFinite(best) ? best : -1;
-  }
-
-  const nearestEnemy = own(s, q).filter(isUnit).map(e => routeLen(fromOwnBase, e.cell)).filter(d => d > 0);
-  const nearestSoldier = soldiers.map(e => routeLen(fromEnemyBase, e.cell)).filter(d => d > 0);
-  const R = cfg.observation.nearRadius;
-  const enemyNear = enemySoldiers.filter(e => ownBase && manhattan(e.cell, ownBase.cell, W) <= R).length;
-  let spread = 0;
-  if (soldiers.length) {
+  // Spatial features 20-26 (LLD 5.4): STATIC route lengths to the free cells next to each Base.
+  const Ap = freeNb(grid, ownBase?.cell, W, H), Aq = freeNb(grid, enemyBase?.cell, W, H);
+  const fieldAp = Ap.length ? distanceField(grid, Ap) : null;
+  const fieldAq = Aq.length ? distanceField(grid, Aq) : null;
+  const d = rlFrom(fieldAq, Ap);                                                    // f20, f21: one call
+  const nearestEnemy = rlFrom(fieldAp, own(s, q).filter(isUnit).map(e => e.cell));  // f22
+  const nearestSoldier = rlFrom(fieldAq, soldiers.map(u => u.cell));                // f23
+  const NEAR = cfg.observation.nearRadius;
+  const enemyNear = enemySoldiers.filter(u => rlFrom(fieldAp, [u.cell]) <= NEAR).length;   // f24
+  let spread = 0;                                                                   // f25 [P-04]
+  if (soldiers.length >= 2) {
     const xs = soldiers.map(u => s.map.xy(u.cell));
-    const mx = xs.reduce((a, v) => a + v[0], 0) / xs.length, my = xs.reduce((a, v) => a + v[1], 0) / xs.length;
-    spread = xs.reduce((a, [x, y]) => a + Math.abs(x - mx) + Math.abs(y - my), 0) / xs.length;
+    const cx = xs.reduce((a, v) => a + v[0], 0) / xs.length, cy = xs.reduce((a, v) => a + v[1], 0) / xs.length;
+    let k = soldiers[0], kd = Infinity;
+    soldiers.forEach((u, i) => {
+      const md = Math.abs(xs[i][0] - cx) + Math.abs(xs[i][1] - cy);
+      if (md < kd || (md === kd && u.cell < k.cell)) { kd = md; k = u; }
+    });
+    const fk = distanceField(grid, [k.cell]);
+    spread = soldiers.reduce((a, u) => a + Math.min(rlFrom(fk, [u.cell]), L), 0) / soldiers.length;
   }
-  const nearEnemyBase = soldiers.length && enemyBase ? soldiers.filter(u => manhattan(u.cell, enemyBase.cell, W) <= R).length / soldiers.length : 0;
+  const nearEnemyBase = soldiers.length ? soldiers.filter(u => rlFrom(fieldAq, [u.cell]) <= NEAR).length / soldiers.length : 0;  // f26
   const N = cfg.dynamicObstacles.everyNTurns;
   const untilChange = cfg.dynamicObstacles.enabled ? (N - (s.turn % N)) % N : N;
 
   const v = [
-    s.players[p].gold / G, s.players[q].gold / G, s.players[p].lastIncome / G, s.players[q].lastIncome / G,
+    s.players[p].gold / G, s.players[q].gold / G, s.players[p].lastIncome / incomeMax, s.players[q].lastIncome / incomeMax,
     freeNodes / cfg.map.resourceNodes, goldLeft / totalNodeGold,
     own(s, p, 'worker').length / uMax, soldiers.length / uMax, own(s, q, 'worker').length / uMax, enemySoldiers.length / uMax,
     armyHp(s, p) / maxArmy, armyHp(s, q) / maxArmy,
     own(s, p, 'worker').filter(isIdleWorker).length / uMax,
     soldiers.length ? attackMode / soldiers.length : 0,
-    countKind(s, p, 'barracks') / cfg.structures.barracks.limit, countKind(s, p, 'tower') / cfg.structures.tower.limit,
-    countKind(s, q, 'barracks') / cfg.structures.barracks.limit, countKind(s, q, 'tower') / cfg.structures.tower.limit,
+    onMap(s, p, 'barracks') / cfg.structures.barracks.limit, onMap(s, p, 'tower') / cfg.structures.tower.limit,
+    onMap(s, q, 'barracks') / cfg.structures.barracks.limit, onMap(s, q, 'tower') / cfg.structures.tower.limit,
     (ownBase ? ownBase.hp : 0) / cfg.structures.base.hp, (enemyBase ? enemyBase.hp : 0) / cfg.structures.base.hp,
-    basePath > 0 ? basePath / WH : 1, basePath > 0 ? 1 : 0,
-    nearestEnemy.length ? Math.min(...nearestEnemy) / WH : 1,
-    nearestSoldier.length ? Math.min(...nearestSoldier) / WH : 1,
-    enemyNear / uMax, spread / WH, nearEnemyBase,
+    Number.isFinite(d) ? d / L : 1, Number.isFinite(d) ? 1 : 0,
+    Number.isFinite(nearestEnemy) ? nearestEnemy / L : 1,
+    Number.isFinite(nearestSoldier) ? nearestSoldier / L : 1,
+    enemyNear / uMax, spread / L, nearEnemyBase,
     s.turn / cfg.match.turnLimit, untilChange / N, obstacles / (W * H),
     p,
     ...actionMask(s, p),
