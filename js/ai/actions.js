@@ -12,16 +12,16 @@ import { T } from '../core/map.js';
 export { ACTIONS, A };
 
 export const ACTION_INFO = [
-  { name: 'WAIT', effect: 'End the phase without a new order; existing routes continue.', valid: 'always valid' },
-  { name: 'TRAIN_WORKER', effect: 'Base trains one Worker.', valid: 'Gold ≥ cost; Worker limit (12) not reached' },
-  { name: 'TRAIN_SOLDIER', effect: 'A Barracks trains one Soldier.', valid: 'Barracks exists; Gold ≥ cost; Soldier limit (12) not reached' },
-  { name: 'BUILD_BARRACKS', effect: 'A Worker (idle first, else harvesting) builds a Barracks near the Base.', valid: 'Gold ≥ cost; idle or harvesting Worker; limit not reached' },
-  { name: 'BUILD_TOWER', effect: 'A Worker (idle first, else harvesting) builds a Tower on the approach to the Base.', valid: 'Gold ≥ cost; idle or harvesting Worker; limit not reached' },
-  { name: 'EXPAND', effect: 'Idle Workers go to the nearest resource node with fewer than 2 Workers and harvest.', valid: 'such a reachable node exists' },
-  { name: 'ATTACK_UNITS', effect: 'Soldiers move to and attack the nearest enemy unit.', valid: 'at least 1 Soldier; target reachable' },
-  { name: 'ATTACK_BASE', effect: 'Soldiers move to and attack the enemy Base.', valid: 'at least 1 Soldier; route exists' },
-  { name: 'DEFEND', effect: 'Soldiers gather near the own Base and attack enemies within 3 cells.', valid: 'at least 1 Soldier' },
-  { name: 'RETREAT', effect: 'All Soldiers return to the Base and stop attacking.', valid: 'at least 1 Soldier' },
+  { name: 'WAIT', effect: 'End the phase without a new order; existing routes continue.', valid: 'always valid', why: 'Saving Gold for something bigger, or letting orders that are already running finish.' },
+  { name: 'TRAIN_WORKER', effect: 'Base trains one Worker.', valid: 'Gold ≥ cost; Worker limit (12) not reached', why: 'More Workers mean more income later.' },
+  { name: 'TRAIN_SOLDIER', effect: 'A Barracks trains one Soldier.', valid: 'Barracks exists; Gold ≥ cost; Soldier limit (12) not reached', why: 'Soldiers are needed to attack and to defend.' },
+  { name: 'BUILD_BARRACKS', effect: 'A Worker (idle first, else one harvesting at its node; never one still walking) builds a Barracks at the free cell nearest the Base.', valid: 'Gold ≥ cost; such a Worker; limit not reached; a site that keeps the Bases connected and is not already taken by a Build order', why: 'Without a Barracks there are no Soldiers.' },
+  { name: 'BUILD_TOWER', effect: 'A Worker (idle first, else one harvesting at its node; never one still walking) builds a Tower on the approach to the Base.', valid: 'Gold ≥ cost; such a Worker; limit not reached; a free site that keeps the Bases connected', why: 'A Tower defends without needing orders.' },
+  { name: 'EXPAND', effect: 'Idle Workers go to the nearest resource node with fewer than 2 Workers and harvest.', valid: 'such a reachable node exists', why: 'Idle Workers earn nothing; this puts them to work.' },
+  { name: 'ATTACK_UNITS', effect: 'Soldiers move to and attack the nearest enemy unit.', valid: 'at least 1 Soldier; target reachable', why: 'Thin out the enemy army before it grows.' },
+  { name: 'ATTACK_BASE', effect: 'Soldiers move to and attack the enemy Base.', valid: 'at least 1 Soldier; route exists', why: 'Destroying the enemy Base wins at once.' },
+  { name: 'DEFEND', effect: 'Soldiers gather near the own Base and attack enemies within 3 cells.', valid: 'at least 1 Soldier', why: 'Enemy Soldiers are coming to your Base.' },
+  { name: 'RETREAT', effect: 'All Soldiers return to the Base and stop attacking.', valid: 'at least 1 Soldier', why: 'Save a losing army so it can fight again.' },
 ];
 
 // ---------------------------------------------------------------------------

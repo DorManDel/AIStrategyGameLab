@@ -2,7 +2,7 @@
 
 import { CONFIG, ACTIONS } from '../config.js';
 import { cloneState, endPhase, opponent } from '../core/game.js';
-import { extractFeatures, FEATURE_GROUPS, NORMALISATION } from '../ai/features.js';
+import { extractFeatures, FEATURE_GROUPS, NORMALISATION, FEATURE_HELP } from '../ai/features.js';
 import { actionMask, applyStrategicAction, ACTION_INFO } from '../ai/actions.js';
 import { advantageInputs, computeReward, potential, baselineOptions } from '../ai/reward.js';
 import { makeSyntheticNetwork, forward, maskedArgmax, paramCount, LAYERS } from '../ai/dqn.js';
@@ -51,7 +51,7 @@ export function initAILab(root, app) {
       const col = GROUP_COLOR[g.color];
       const rows = g.features.map(n => {
         const i = k++, v = A.obs[i];
-        return `<div class="feat-row" data-tip="${esc(n)}\nNormalisation: ${esc(NORMALISATION[i])}\nValue: ${v.toFixed(4)}">
+        return `<div class="feat-row" data-tip="${esc(n)}\n${esc(FEATURE_HELP[i])}\nNormalisation: ${esc(NORMALISATION[i])}\nValue: ${v.toFixed(4)}">
           <span class="i">${i}</span><span class="n">${esc(n)}</span><div class="bar" style="--c:${col}"><i style="width:${(v * 100).toFixed(1)}%"></i></div><span class="val">${v.toFixed(3)}</span></div>`;
       }).join('');
       return `<div class="glass card"><div class="card-head"><h2><span style="width:10px;height:10px;border-radius:3px;background:${col};display:inline-block"></span>${g.name}</h2><span class="badge">${g.features.length}</span></div>${rows}</div>`;
@@ -60,7 +60,7 @@ export function initAILab(root, app) {
 
   function renderMask() {
     $('#ai-mask', root).innerHTML = ACTION_INFO.map((a, i) => `
-      <div class="mask-cell ${A.mask[i] ? 'valid' : 'invalid'} ${i === A.chosen ? 'chosen' : ''}" data-tip="${esc(a.effect)}\nValid when: ${esc(a.valid)}">
+      <div class="mask-cell ${A.mask[i] ? 'valid' : 'invalid'} ${i === A.chosen ? 'chosen' : ''}" data-tip="${esc(a.effect)}\nValid when: ${esc(a.valid)}${a.why ? '\nWhen useful: ' + esc(a.why) : ''}">
         <b>${i} ${a.name}</b><span class="${A.mask[i] ? '' : 'dim'}">${A.mask[i] ? 'valid' : 'invalid'}</span></div>`).join('');
   }
 
