@@ -11,6 +11,20 @@ import { createInterface } from 'node:readline';
 import { makeConfig } from '../js/config.js';
 import { StrategyEnv } from '../js/ai/env.js';
 import { POLICIES } from '../js/policies/scripted.js';
+import { readFileSync } from 'node:fs';
+import { MLP } from '../js/ai/nn.js';
+import { maskedArgmax } from '../js/ai/dqn.js';
+import { extractFeatures } from '../js/ai/features.js';
+import { actionMask } from '../js/ai/actions.js';
+
+/** "model:<file>" is a trained model as the opponent, so models can train against each other. */
+function opponentPolicy(id) {
+  if (id.startsWith('model:') && !POLICIES[id]) {
+    const net = MLP.fromJSON(JSON.parse(readFileSync(id.slice(6), 'utf8')));
+    POLICIES[id] = { name: id, choose: (s, p) => maskedArgmax(net.predict(extractFeatures(s, p)), actionMask(s, p)) };
+  }
+  if (!POLICIES[id]) throw new Error(`unknown opponent ${id}`);
+}
 
 // Ctrl+C reaches every process of the window. Python decides when to stop; this process ends when Python closes stdin.
 process.on('SIGINT', () => {});
@@ -25,7 +39,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   try { m = JSON.parse(line); } catch { out({ error: 'not JSON' }); return; }
   try {
     if (m.cmd === 'init') {
-      if (!POLICIES[m.opponent ?? 'random-valid']) throw new Error(`unknown opponent ${m.opponent}`);
+      opponentPolicy(m.opponent ?? 'random-valid');
       const cfg = makeConfig({ dynamicObstacles: { enabled: m.dynamic ?? true }, match: { turnLimit: m.turnLimit ?? 200 } });
       env = new StrategyEnv(cfg, { opponent: m.opponent ?? 'random-valid', side: m.side ?? 'alternate', mode: m.mode ?? 'training' });
       out({ ok: true });

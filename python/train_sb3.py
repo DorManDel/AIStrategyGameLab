@@ -57,7 +57,12 @@ def wilson(p: float, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def evaluate(model, opponent: str, turn_limit: int, seeds: list[int]) -> float:
-    """Win rate (a draw counts half) of the greedy policy, valid actions only (FR-AI-02)."""
+    """Win rate (a draw counts half) of the greedy policy, valid actions only (FR-AI-02).
+    With several opponents, the seeds are shared between them."""
+    names = opponent.split(",")
+    if len(names) > 1:
+        parts = [seeds[i::len(names)] for i in range(len(names))]
+        return sum(evaluate(model, o, turn_limit, s) * len(s) for o, s in zip(names, parts)) / len(seeds)
     env = StrategyEnv(opponent=opponent, turn_limit=turn_limit, mode="eval")
     score = 0.0
     try:
@@ -77,7 +82,7 @@ def evaluate(model, opponent: str, turn_limit: int, seeds: list[int]) -> float:
 
 
 # region saving and progress
-FIXED = ("opponent", "envs", "turns", "seed", "mask")      # a resumed run keeps these from its first start
+FIXED = ("opponent", "envs", "turns", "seed", "mask", "lr")      # a resumed run keeps these from its first start
 
 
 def save_checkpoint(model, out: Path, best: float, a) -> None:
@@ -123,8 +128,9 @@ class EvalAndKeepBest(BaseCallback):
         if wr > self.best:
             self.best = wr
             self.model.save(self.out / "best_model.zip")
-            export(str(self.out / "best_model.zip"), f"SB3 {self.a.name}",
-                   {"steps": self.num_timesteps, "opponent": self.a.opponent, "opponentId": self.a.opponent,
+            if not self.a.no_site:
+                export(str(self.out / "best_model.zip"), f"SB3 {self.a.name}", {
+                    "steps": self.num_timesteps, "opponent": self.a.opponent, "opponentId": self.a.opponent,
                     "winRate": wr, "valWinRate": wr, "valN": n, "valLo": lo, "valHi": hi,
                     "turnLimit": self.a.turns, "maskTraining": self.a.mask})
         save_checkpoint(self.model, self.out, self.best, self.a)
@@ -147,7 +153,7 @@ def keep_awake() -> None:
 def parse() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--steps", type=int, default=1_000_000, help="total steps, including those before --resume")
-    ap.add_argument("--opponent", default="random-valid")
+    ap.add_argument("--opponent", default="random-valid", help="one or more, separated by commas; model:<file> is a trained model")
     ap.add_argument("--envs", type=int, default=4, help="games played in parallel")
     ap.add_argument("--turns", type=int, default=200)
     ap.add_argument("--eval-every", type=int, default=50_000)
@@ -155,6 +161,10 @@ def parse() -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--name", default=None)
     ap.add_argument("--mask", action="store_true", help="train on valid actions only (not the SRS setting)")
+    ap.add_argument("--init", default=None, metavar="ZIP", help="start from the weights of this model")
+    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--no-site", action="store_true", help="do not add the model to ../models/")
+    ap.add_argument("--no-test", action="store_true", help="skip the final match against the test seeds")
     ap.add_argument("--resume", action="store_true", help="continue this run if it was started before")
     a = ap.parse_args()
     a.name = a.name or f"{a.opponent}-{a.steps // 1000}k"
@@ -186,10 +196,15 @@ def main():
     else:
         # SB3 counts train_freq in calls, and one call plays --envs steps. Without gradient_steps=envs,
         # 4 parallel games would give the network only a quarter of the planned updates.
-        model = Algo("MlpPolicy", venv, learning_rate=1e-4, buffer_size=100_000, learning_starts=1_000, batch_size=64,
+        model = Algo("MlpPolicy", venv, learning_rate=a.lr, buffer_size=100_000, learning_starts=1_000, batch_size=64,
                      gamma=0.99, train_freq=TRAIN_FREQ, gradient_steps=a.envs, target_update_interval=1_000,
-                     exploration_fraction=0.2, exploration_final_eps=0.05, policy_kwargs={"net_arch": [128, 128]},
+                     exploration_fraction=0.2, exploration_final_eps=0.05,
+                     exploration_initial_eps=0.3 if a.init else 1.0,      # a trained model needs less random play
+                     policy_kwargs={"net_arch": [128, 128]},
                      seed=a.seed, verbose=0, device="cpu")
+        if a.init:
+            weights = DQN.load(a.init, device="cpu").policy.state_dict()
+            model.policy.load_state_dict(weights)
 
     status = RunStatus(out, a.name, targetSteps=a.steps, opponent=a.opponent, turnLimit=a.turns, mask=a.mask)
     cb = EvalAndKeepBest(a, out, status, best)
@@ -198,7 +213,7 @@ def main():
         if model.num_timesteps < a.steps:
             model.learn(total_timesteps=a.steps - model.num_timesteps, callback=cb, reset_num_timesteps=not can_resume)
         final = {}
-        if (out / "best_model.zip").exists():
+        if (out / "best_model.zip").exists() and not a.no_test:
             print("Playing the 100 test seeds with the best model...", flush=True)
             wr = evaluate(Algo.load(out / "best_model.zip", device="cpu"), a.opponent, a.turns, TEST_SEEDS)
             lo, hi = wilson(wr, len(TEST_SEEDS))
