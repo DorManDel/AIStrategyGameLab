@@ -10,6 +10,7 @@ import { POLICIES } from '../policies/scripted.js';
 import { $, $$, icon, esc, fitCanvas, fmt, COLORS } from './dom.js';
 import { getModel } from '../ai/model-store.js';
 import { initTrainPanel } from './trainpanel.js';
+import { initAutoplay } from './autoplay.js';
 
 const GROUP_COLOR = { gold: COLORS.gold, blue: COLORS.p[0], red: COLORS.p[1], purple: COLORS.purple, green: COLORS.green, gray: '#9aa3b8' };
 
@@ -221,6 +222,7 @@ export function initAILab(root, app) {
   app.bus.on('match', () => { if (app.view === 'ai') render(); });
   new ResizeObserver(() => { if (A.acts) drawNet(); }).observe($('#ai-net', root));
   initTrainPanel($('#ai-train', root), app, () => { A.src = getModel() ? 'trained' : 'synthetic'; render(); });
+  initAutoplay($('#ai-autoplay', root));
   return { onShow: render };
 }
 
@@ -238,6 +240,7 @@ function template() {
     </div>
 
     <div id="ai-train"></div>
+    <div id="ai-autoplay"></div>
 
     <div class="glass card">
       <div class="card-head"><h2>${icon('arrow')} Agent–environment loop</h2>

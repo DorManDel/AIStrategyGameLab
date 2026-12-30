@@ -1,0 +1,58 @@
+// Game collector for AI Strategy Game Lab (Cloudflare Worker + D1).
+//   POST /v1/games   {code, kind, names:[p0,p1], winner, turn, client}   from the site, only with the player's consent
+//   GET  /v1/stats   counts and win rates per pairing (public, aggregate only)
+//   GET  /v1/games?after=<id>&limit=<n>   new games for the nightly training job (Authorization: Bearer READ_KEY)
+// Stores the replay code and its summary, nothing else: no IP, no name. The nightly job replays every code and
+// drops any that does not rebuild, so a bad upload cannot reach training.
+
+const ORIGINS = ['https://dormandel.github.io', 'http://localhost:8765', 'http://127.0.0.1:8765'];
+const MAX_CODE = 12000, MAX_ROWS = 500000;
+const ID = /^[a-z0-9:_.-]{1,60}$/i;
+
+const cors = origin => ({
+  'Access-Control-Allow-Origin': ORIGINS.includes(origin) ? origin : ORIGINS[0],
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Vary': 'Origin',
+});
+const json = (body, status, origin) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...cors(origin) } });
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url), origin = req.headers.get('Origin') || '';
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
+
+    if (req.method === 'POST' && url.pathname === '/v1/games') {
+      if (!ORIGINS.includes(origin)) return json({ error: 'origin' }, 403, origin);
+      let g;
+      try { g = await req.json(); } catch { return json({ error: 'json' }, 400, origin); }
+      const names = Array.isArray(g.names) ? g.names : [];
+      const ok = typeof g.code === 'string' && g.code.length > 20 && g.code.length <= MAX_CODE && /^[A-Za-z0-9_-]+$/.test(g.code)
+        && ['auto', 'human'].includes(g.kind) && names.length === 2 && names.every(n => typeof n === 'string' && ID.test(n))
+        && [0, 1, null].includes(g.winner ?? null) && Number.isInteger(g.turn) && g.turn >= 0 && g.turn <= 1000
+        && (g.client == null || (typeof g.client === 'string' && /^[a-z0-9]{6,32}$/.test(g.client)));
+      if (!ok) return json({ error: 'invalid' }, 400, origin);
+      const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM games').first();
+      if (n >= MAX_ROWS) return json({ error: 'full' }, 507, origin);
+      const r = await env.DB.prepare('INSERT INTO games (at, kind, p0, p1, winner, turn, code, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(new Date().toISOString(), g.kind, names[0], names[1], g.winner ?? null, g.turn, g.code, g.client ?? null).run();
+      return json({ id: r.meta.last_row_id }, 201, origin);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/stats') {
+      const total = await env.DB.prepare('SELECT kind, COUNT(*) AS n FROM games GROUP BY kind').all();
+      const pairs = await env.DB.prepare(`SELECT p0, p1, COUNT(*) AS n, SUM(winner = 0) AS w0, SUM(winner = 1) AS w1
+        FROM games GROUP BY p0, p1 ORDER BY n DESC LIMIT 50`).all();
+      return json({ total: total.results, pairs: pairs.results }, 200, origin);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/games') {
+      if (!env.READ_KEY || req.headers.get('Authorization') !== `Bearer ${env.READ_KEY}`) return json({ error: 'auth' }, 401, origin);
+      const after = Math.max(0, parseInt(url.searchParams.get('after') || '0', 10) || 0);
+      const limit = Math.min(5000, Math.max(1, parseInt(url.searchParams.get('limit') || '1000', 10) || 1000));
+      const rows = await env.DB.prepare('SELECT id, at, kind, p0, p1, winner, turn, code FROM games WHERE id > ? ORDER BY id LIMIT ?').bind(after, limit).all();
+      return json({ games: rows.results }, 200, origin);
+    }
+    return json({ error: 'not found' }, 404, origin);
+  },
+};

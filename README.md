@@ -76,6 +76,21 @@ same 100 unseen test matches per opponent. Only if the new one wins more is it c
 `models/history.json`, and its table appears in the run's summary. By hand: `cd python && python auto_train.py`.
 `tests.yml` runs the JS tests on every push.
 
+## Autoplay and collected games
+
+**AI Lab > Autoplay** plays matches between the site's trained models and the scripted opponents in a background
+thread, one after another, for as long as the tab stays open (about 0.1-0.3 s of compute per 200-turn match; the
+speed setting spaces them out). With **Share finished games** on (off by default; the same switch is in the
+Playground's Replays card for games you play), each finished match is sent to the collector: its replay code, who
+played, the winner and the last turn, plus a random id the browser made for itself. No name, account or IP is kept.
+
+`collector/` is that server: a Cloudflare Worker with a D1 database (`wrangler deploy` from that folder). It takes
+games only from the site's origin, gives public totals at `/v1/stats`, and gives the games themselves only with the
+read key (`COLLECTOR_READ_KEY`, a GitHub secret). Every night `tools/pull-games.mjs` downloads the new games,
+replays each one, keeps only those that rebuild to the recorded end and winner, appends them to
+`data/games/<month>.jsonl` and updates `data/games/summary.json` (win rates per pairing). AI-vs-AI games measure
+how the models do against each opponent; games people play are the data for imitation learning later.
+
 ## Long training runs (a window that keeps running)
 
 Two ways, both save the best model to `models/`, and the site lists every model there as a player

@@ -13,6 +13,7 @@ import {
 import { T } from '../core/map.js';
 import { astar, distanceField, neighbours, manhattan } from '../pathfinding/astar.js';
 import { applyStrategicAction } from '../ai/actions.js';
+import { sharing, setSharing, shareGame } from '../core/collect.js';
 import { newRecord, recordAI, recordHuman, finishRecord, replayer, encodeRecord, decodeRecord } from '../core/replay.js';
 import { POLICIES } from '../policies/scripted.js';
 import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
@@ -505,6 +506,7 @@ export function initPlayground(root, app) {
   async function saveRecent(rec) {
     try {
       const code = await encodeRecord(rec);
+      shareGame(rec, code, rec.ctl?.includes('human') ? 'human' : 'auto');
       const list = [{ code, names: rec.names, end: rec.end, at: rec.at, seed: rec.seed }, ...recent()].slice(0, RECENT_MAX);
       localStorage.setItem(RECENT_KEY, JSON.stringify(list));
       renderReplay();
@@ -585,9 +587,10 @@ export function initPlayground(root, app) {
           <label class="btn small" data-tip="Open a .asglr replay file">Open file<input type="file" id="pg-rp-file" accept=".asglr,.txt" hidden></label>
         </div>`;
     }
+    html += `<label class="toggle tiny" data-tip="Off by default. Sends each finished game's replay code, who played and the result to the project's collector for training and evaluation. No name, account or IP is stored."><input type="checkbox" id="pg-share"${sharing() ? ' checked' : ''}>Share my finished games with the project</label>`;
     const list = recent();
     if (list.length) {
-      html += `<p class="tiny dim" style="margin:4px 0 0">Finished games on this device (kept in the browser, nothing is sent anywhere):</p>
+      html += `<p class="tiny dim" style="margin:4px 0 0">Finished games on this device (kept in the browser${sharing() ? '; sharing is on, so finished games also go to the project' : ', nothing is sent anywhere'}):</p>
         ${list.slice(0, 8).map((x, i) => `<div class="row" style="justify-content:space-between;gap:6px"><span class="tiny">${esc(who(x))} · ${esc(res(x.end))} · ${esc((x.at || '').slice(0, 16).replace('T', ' '))}</span><button class="btn small" data-rp-watch="${i}">Watch</button></div>`).join('')}
         <div class="row" style="gap:6px"><button class="btn small" data-rp="export" data-tip="All finished games as one file, one replay per line (JSON Lines): the log for learning from played games">Export ${list.length} game log(s)</button>
         <button class="btn small" data-rp="clear">Clear</button></div>`;
@@ -927,6 +930,7 @@ export function initPlayground(root, app) {
     if (b.id === 'pg-step') { ui.running = false; clearTimeout(ui.timer); ui.aiBusy = false; aiTurn(); }
   });
   root.addEventListener('input', e => { if (e.target.id === 'pg-speed') app.settings.speed = +e.target.value; });
+  root.addEventListener('change', e => { if (e.target.id === 'pg-share') { setSharing(e.target.checked); renderReplay(); } });
   root.addEventListener('input', e => { if (e.target.id === 'pg-rp-slider') { const k = +e.target.value; playReplay(false); seek(k); } });
   root.addEventListener('change', e => {
     if (e.target.id === 'pg-rp-file' && e.target.files[0]) {

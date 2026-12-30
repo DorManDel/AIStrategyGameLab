@@ -39,6 +39,11 @@ jobs:
         run: |
           node --test tests/*.test.js
           cd python && python -m pytest -q tests
+      - name: Pull the games collected from the site (replayed and checked)
+        env:
+          COLLECTOR_URL: ${{ vars.COLLECTOR_URL }}
+          COLLECTOR_READ_KEY: ${{ secrets.COLLECTOR_READ_KEY }}
+        run: node tools/pull-games.mjs
       - name: Train, compare, promote
         working-directory: python
         run: >
@@ -51,8 +56,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add models
+          git add models data
           if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
-          git commit -m "Training round $(date -u +%Y-%m-%d): models/history.json$(git diff --cached --name-only | grep -q 'models/sb3-auto' && echo ', new best model')"
+          git commit -m "Training round $(date -u +%Y-%m-%d): models/history.json, collected games$(git diff --cached --name-only | grep -q 'models/sb3-auto' && echo ', new best model')"
           git pull --rebase origin main
           git push origin HEAD:main

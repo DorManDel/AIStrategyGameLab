@@ -1,0 +1,9 @@
+{
+  "name": "asgl-collector",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "asgl-games", "database_id": "7da8ea94-ea75-4963-9728-414fdb1d75b9" }
+  ],
+  "observability": { "enabled": false }
+}
