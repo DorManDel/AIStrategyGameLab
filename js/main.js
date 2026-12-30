@@ -3,6 +3,7 @@
 import { $, $$, icon, installTooltips, bus } from './ui/dom.js';
 import { initPlayground } from './ui/playground.js';
 import { POLICIES } from './policies/scripted.js';
+import { flushQueue } from './core/collect.js';
 import { loadStoredModel, loadLibrary } from './ai/model-store.js';
 
 loadStoredModel();   // a model trained in an earlier visit becomes available as an opponent
@@ -59,6 +60,8 @@ await show('playground');
 const initial = location.hash.slice(1);
 if (initial && initial !== 'playground') await show(initial);
 addEventListener('hashchange', () => show(location.hash.slice(1)));
+// games that could not be shared earlier are sent when the collector answers again
+setTimeout(() => flushQueue(), 4000); setInterval(() => flushQueue(), 6 * 60 * 1000);
 
 // First visit: a short welcome with the four main ways to use the site (?welcome shows it again).
 const qs = new URLSearchParams(location.search);

@@ -1,7 +1,7 @@
 // AUTOPLAY panel (AI Lab): plays AI-vs-AI matches in a background thread, one after another, for as long as the
 // tab is open; with sharing on, each finished match goes to the project's collector for the nightly training job.
 
-import { sharing, setSharing, shareGame, collectorStats } from '../core/collect.js';
+import { sharing, setSharing, shareGame, collectorStats, queuedGames, flushQueue } from '../core/collect.js';
 import { $, icon, esc } from './dom.js';
 
 const SPEEDS = { 5000: 'Gentle · 1 match / 5 s', 2000: 'Normal · 1 match / 2 s', 600: 'Fast · ~1 match / s' };
@@ -62,7 +62,7 @@ export function initAutoplay(el) {
       ${A.error ? `<div class="notice">${esc(A.error)}</div>` : ''}
       <div class="metric-grid" style="grid-template-columns:repeat(auto-fit,minmax(118px,1fr))">
         <div class="metric"><div class="k">Matches here</div><div class="v">${A.games}</div></div>
-        <div class="metric"><div class="k">Shared</div><div class="v">${A.sent}</div><div class="tiny dim">${share.checked ? 'sharing on' : 'sharing off'}</div></div>
+        <div class="metric"><div class="k">Shared</div><div class="v">${A.sent}</div><div class="tiny dim">${share.checked ? 'sharing on' : 'sharing off'}${queuedGames() ? ` · <span data-tip="The server did not take them (down or over its daily quota). They are kept in this browser and sent automatically later.">${queuedGames()} waiting to send</span>` : ''}</div></div>
         <div class="metric"><div class="k">In the collector</div><div class="v">${total ?? '—'}</div><div class="tiny dim"><a href="#" id="ap-refresh">refresh</a></div></div>
       </div>
       ${rows ? `<div class="scroll-box" style="margin-top:8px"><table class="tbl small"><thead><tr><th>Blue (P1)</th><th>Red (P2)</th><th>Matches</th><th>P1 wins</th><th>P2 wins</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}

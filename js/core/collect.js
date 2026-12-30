@@ -20,16 +20,57 @@ function clientId() {
 /** Who played, as the collector takes it: a policy id, or 'human' for a person. */
 export function playersOf(rec) { return [0, 1].map(i => rec.names?.[i] || (rec.ctl?.[i] === 'human' ? 'human' : 'ai')); }
 
-/** Send one finished game, only if sharing is on. Resolves to the stored id, or null. Never throws. */
+// Games that could not be sent (server down or over its daily quota) wait in this browser and are sent later,
+// oldest first, a few at a time. At most QMAX are kept; beyond that the oldest are dropped.
+const QUEUE = 'asgl.share.queue.v1', QMAX = 300;
+let backoffUntil = 0, flushing = false;
+function loadQ() { try { return JSON.parse(localStorage.getItem(QUEUE) || '[]'); } catch { return []; } }
+function saveQ(q) {
+  q = q.slice(-QMAX);
+  while (true) {
+    try { if (q.length) localStorage.setItem(QUEUE, JSON.stringify(q)); else localStorage.removeItem(QUEUE); return; }
+    catch { if (!q.length) return; q = q.slice(Math.ceil(q.length * 0.3)); }   // storage full: drop the oldest
+  }
+}
+export function queuedGames() { return loadQ().length; }
+
+async function post(body) {
+  try {
+    const res = await fetch(`${COLLECTOR}/v1/games`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    if (res.ok) return (await res.json()).id ?? true;
+    if (res.status === 400) return false;          // rejected for good (invalid): do not keep it
+    return null;                                    // server problem: try again later
+  } catch { return null; }
+}
+
+/** Send waiting games (at most `max`), unless a recent failure asked us to wait. */
+export async function flushQueue(max = 20) {
+  if (flushing || !sharing() || Date.now() < backoffUntil) return 0;
+  flushing = true;
+  let sent = 0;
+  try {
+    for (let k = 0; k < max; k++) {
+      const q = loadQ(); if (!q.length) break;
+      const r = await post(q[0]);
+      if (r === null) { backoffUntil = Date.now() + 5 * 60 * 1000; break; }
+      saveQ(loadQ().slice(1)); if (r) sent++;
+    }
+  } finally { flushing = false; }
+  return sent;
+}
+
+/** Send one finished game, only if sharing is on. Resolves to the stored id, or null (then it waits in the queue). */
 export async function shareGame(rec, code, kind) {
   if (!sharing() || !rec?.end) return null;
-  try {
-    const res = await fetch(`${COLLECTOR}/v1/games`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, kind, names: playersOf(rec), winner: rec.end.winner ?? null, turn: rec.end.turn, client: clientId() }),
-    });
-    return res.ok ? (await res.json()).id : null;
-  } catch { return null; }
+  const body = JSON.stringify({ code, kind, names: playersOf(rec), winner: rec.end.winner ?? null, turn: rec.end.turn, client: clientId() });
+  if (Date.now() >= backoffUntil) {
+    const r = await post(body);
+    if (r) { flushQueue(); return r; }
+    if (r === false) return null;
+    backoffUntil = Date.now() + 5 * 60 * 1000;
+  }
+  const q = loadQ(); q.push(body); saveQ(q.slice(-QMAX));
+  return null;
 }
 
 export async function collectorStats() {
