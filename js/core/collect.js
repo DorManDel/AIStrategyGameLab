@@ -21,8 +21,10 @@ function clientId() {
 export function playersOf(rec) { return [0, 1].map(i => rec.names?.[i] || (rec.ctl?.[i] === 'human' ? 'human' : 'ai')); }
 
 // Games that could not be sent (server down or over its daily quota) wait in this browser and are sent later,
-// oldest first, a few at a time. At most QMAX are kept; beyond that the oldest are dropped.
-const QUEUE = 'asgl.share.queue.v1', QMAX = 300;
+// oldest first, a few at a time. At most QMAX are kept (Autoplay stops before that); they can also be saved to a
+// file (exportQueue) and sent from the file later (importGames), so nothing has to be lost.
+const QUEUE = 'asgl.share.queue.v1';
+export const QMAX = 1500;
 let backoffUntil = 0, flushing = false;
 function loadQ() { try { return JSON.parse(localStorage.getItem(QUEUE) || '[]'); } catch { return []; } }
 function saveQ(q) {
@@ -33,6 +35,20 @@ function saveQ(q) {
   }
 }
 export function queuedGames() { return loadQ().length; }
+
+/** The waiting games as a JSON Lines file (one upload per line). */
+export function exportQueue() { return loadQ().join('\n') + '\n'; }
+
+/** Adds the games of a file made by exportQueue (or of the same shape) to the queue. Returns how many. */
+export function importGames(text) {
+  const q = loadQ(), have = new Set(q), add = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    const l = line.trim(); if (!l || have.has(l)) continue;
+    try { const g = JSON.parse(l); if (typeof g.code === 'string' && Array.isArray(g.names) && g.kind) { add.push(l); have.add(l); } } catch { /* skip */ }
+  }
+  saveQ(q.concat(add)); backoffUntil = 0;
+  return add.length;
+}
 
 async function post(body) {
   try {
