@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --test tests/*.test.js",
     "train": "node tools/train.mjs",
-    "test:py": "cd python && python -m pytest -q tests"
+    "test:py": "cd python && python -m pytest -q tests",
+    "stamp": "node tools/stamp.mjs"
   }
 }

@@ -55,7 +55,7 @@ export function initTrainPanel(el, app, onModel) {
   function start() {
     if (T.running) return;
     T.params = read(); T.prog = null; T.final = null; T.error = null;
-    try { T.worker = new Worker(new URL('../ai/train-worker.js', import.meta.url), { type: 'module' }); }
+    try { T.worker = new Worker(import.meta.resolve ? import.meta.resolve('../ai/train-worker.js') : new URL('../ai/train-worker.js', import.meta.url), { type: 'module' }); }
     catch (err) { T.error = 'This browser cannot start a module Web Worker: ' + err; render(); return; }
     T.worker.onmessage = e => {
       const m = e.data;

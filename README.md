@@ -26,6 +26,13 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
+## Deploying a change
+
+GitHub Pages serves every file with `max-age=600`. So that a deploy shows at once and old and new modules are
+never mixed, `index.html` loads each JS file through an import map with a content hash (`?v=...`). After changing
+any JS or CSS file run `node tools/stamp.mjs` (`npm run stamp`); `tests/stamp.test.js` fails if it was forgotten.
+The page itself may still be cached for up to 10 minutes: Ctrl+F5 loads the new one at once.
+
 ## Tests
 
 Core logic and pathfinding run headless under Node 18+ (no packages needed):
