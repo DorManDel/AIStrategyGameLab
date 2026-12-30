@@ -16,7 +16,7 @@ import { applyStrategicAction } from '../ai/actions.js';
 import { newRecord, recordAI, recordHuman, finishRecord, replayer, encodeRecord, decodeRecord } from '../core/replay.js';
 import { POLICIES } from '../policies/scripted.js';
 import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
-import { GROUND_CELL, makeCamera, turnCamera, zoomCamera, stepCamera, setCamera, rotateCamera, clampZoom, toggleTopView, resetCamera, focusCamera, layout, unproject, cellAt, drawGround, drawStanding, drawCompass } from './iso.js';
+import { GROUND_CELL, drawIsoTerrain, makeCamera, turnCamera, zoomCamera, stepCamera, setCamera, rotateCamera, clampZoom, toggleTopView, resetCamera, focusCamera, layout, unproject, cellAt, drawGround, drawStanding, drawCompass } from './iso.js';
 import { $, $$, icon, esc, fitCanvas, COLORS } from './dom.js';
 
 const KIND_ICON = { worker: 'worker', soldier: 'soldier', base: 'base', barracks: 'barracks', tower: 'tower' };
@@ -315,13 +315,15 @@ export function initPlayground(root, app) {
       const now = performance.now();
       const turning = app.settings.view3d && app.match && stepCamera(ui.cam, Math.min(50, now - (ui.camT || now)), app.match.map.width, app.match.map.height); ui.camT = now;
       draw();
-      if (turning || (ui.anim && now - ui.anim.t0 < ui.anim.dur) || now - ui.shotT < 700 || now - ui.flashT < 1600) raf = requestAnimationFrame(loop);
+      if (turning || (ui.anim && now - ui.anim.t0 < ui.anim.dur) || now - ui.shotT < 1000 || now - ui.flashT < 1600) raf = requestAnimationFrame(loop);
       else ui.camT = 0;
     };
     raf = requestAnimationFrame(loop);
   }
   // slow redraw for the pulsing idle rings
-  setInterval(() => { if (app.view === 'playground' && !document.hidden && app.match && idleWorkers(app.match).length) draw(); }, 140);
+  setInterval(() => { if (app.view === 'playground' && !document.hidden && app.match && !app.settings.view3d && idleWorkers(app.match).length) draw(); }, 140);
+  // the 2.5D board is alive (flags, trees, picks, sparkles): about 20 frames a second while it is shown
+  setInterval(() => { if (app.view === 'playground' && !document.hidden && app.match && app.settings.view3d) draw(); }, 50);
 
   function draw() {
     const s = app.match; if (!s) return;
@@ -334,7 +336,7 @@ export function initPlayground(root, app) {
       if (ground.width !== W * GROUND_CELL) ground.width = ground.height = W * GROUND_CELL;
       ctx = ground.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); size = W * GROUND_CELL; cs = GROUND_CELL;
     }
-    drawTerrain(ctx, size, s.map, { goldPerNode: s.cfg.map.goldPerNode });
+    if (iso) drawIsoTerrain(ctx, size, s.map); else drawTerrain(ctx, size, s.map, { goldPerNode: s.cfg.map.goldPerNode });
 
     if (ui.flash.length && now - ui.flashT < 1600) {
       const a = 1 - (now - ui.flashT) / 1600;
@@ -400,30 +402,30 @@ export function initPlayground(root, app) {
     const A = ui.anim, t = A ? Math.min(1, (now - A.t0) / A.dur) : 1, ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
     if (A && t < 1) for (const e of A.dead) {
       const [x, y] = s.map.xy(e.cell);
-      if (iso) items.push({ e, x, y, alpha: 1 - t }); else { ctx.save(); ctx.globalAlpha = 1 - t; drawEntity(ctx, cs, e, x, y); ctx.restore(); }
+      if (iso) items.push({ e, x, y, alpha: 1 - t, dying: true }); else { ctx.save(); ctx.globalAlpha = 1 - t; drawEntity(ctx, cs, e, x, y); ctx.restore(); }
     }
     const sorted = s.entities.slice().sort((a, b) => (isStructure(b) ? 1 : 0) - (isStructure(a) ? 1 : 0));
     for (const e of sorted) {
-      let [x, y] = s.map.xy(e.cell);
+      let [x, y] = s.map.xy(e.cell), mv = null;
       const path = A && t < 1 ? A.paths.get(e.id) : null;
       if (path) {
         const f = ease * (path.length - 1), k = Math.min(path.length - 2, Math.floor(f)), r = f - k;
         const [x0, y0] = s.map.xy(path[k]), [x1, y1] = s.map.xy(path[k + 1]);
-        x = x0 + (x1 - x0) * r; y = y0 + (y1 - y0) * r;
+        x = x0 + (x1 - x0) * r; y = y0 + (y1 - y0) * r; mv = [x1 - x0, y1 - y0];
       }
       const status = isUnit(e) && (e.owner === humanSide() || app.settings.spectator) && !(A && t < 1 && path) ? unitStatus(s, e) : null;
-      if (iso) { items.push({ e, x, y, alpha: A && t < 1 && A.born.has(e.id) ? t : null, selected: ui.sel.includes(e.id), status }); continue; }
+      if (iso) { items.push({ e, x, y, alpha: A && t < 1 && A.born.has(e.id) ? t : null, selected: ui.sel.includes(e.id), status: status || (isUnit(e) && e.order ? unitStatus(s, e) : null), moving: !!path, mv }); continue; }
       ctx.save();
       if (A && t < 1 && A.born.has(e.id)) ctx.globalAlpha = t;
       drawEntity(ctx, cs, e, x, y, { selected: ui.sel.includes(e.id) });
       ctx.restore();
       if (status) drawStatus(ctx, cs, x, y, status, now);
     }
-    if (now - ui.shotT < 700) drawCombat(ctx, cs, W, ui.shots, 1 - (now - ui.shotT) / 700);
+    if (!iso && now - ui.shotT < 700) drawCombat(ctx, cs, W, ui.shots, 1 - (now - ui.shotT) / 700);
     if (iso) {
       const L = ui.layout = layout(ui.cam, fit.w, fit.h, W, s.map.height), dpr = canvas.width / fit.w;
       drawGround(fit.ctx, L, ground, fit.w, fit.h, dpr);
-      drawStanding(fit.ctx, L, s.map, items, { goldPerNode: s.cfg.map.goldPerNode, t: now, tag });
+      drawStanding(fit.ctx, L, s.map, items, { goldPerNode: s.cfg.map.goldPerNode, t: now, tag, shots: now - ui.shotT < 1000 ? { list: ui.shots, p: (now - ui.shotT) / 1000 } : null });
       drawCompass(fit.ctx, L, fit.w);
     }
   }
@@ -925,7 +927,7 @@ export function initPlayground(root, app) {
     if (b.id === 'pg-step') { ui.running = false; clearTimeout(ui.timer); ui.aiBusy = false; aiTurn(); }
   });
   root.addEventListener('input', e => { if (e.target.id === 'pg-speed') app.settings.speed = +e.target.value; });
-  root.addEventListener('input', e => { if (e.target.id === 'pg-rp-slider') { playReplay(false); seek(+e.target.value); } });
+  root.addEventListener('input', e => { if (e.target.id === 'pg-rp-slider') { const k = +e.target.value; playReplay(false); seek(k); } });
   root.addEventListener('change', e => {
     if (e.target.id === 'pg-rp-file' && e.target.files[0]) {
       e.target.files[0].text().then(decodeRecord).then(enterReplay).catch(err => { ui.notice = { ok: false, text: 'Replay: ' + err.message }; refresh(); });

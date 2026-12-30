@@ -55,7 +55,11 @@ same state hash as the match.
 ## 2.5D view
 
 In the Playground, tick **2.5D view** (or open `?view=3d`, and `&turn=1..3` for another camera side): an isometric
-board with raised rocks, gold crystals that shrink as the node empties, block structures and units on shadows.
+board on grass with faceted rocks and tree groves (both are obstacles), gold crystal clusters that shrink as the
+node empties and sparkle, a walled keep with turrets and a flag, barracks with a pitched roof, towers with
+battlements, scaffolding while a structure is built, and figures: Workers with a pick that swings while they
+harvest or build, Soldiers with shield and spear that thrust while attacking; legs step while units walk, shots
+fly on an arc, the dead sink away. Every piece keeps its letter (W, S, B, K, T) as in the 2D view.
 Drag moves the view; Shift+drag (or two fingers) turns it freely; the wheel or a pinch zooms at the pointer.
 Q / E (or the buttons) turn it to the next diagonal view, + / - zoom, F zooms to the selection (or your Base),
 V looks from straight above, H resets. A drag never counts as a click; clicks still select cells. The art is drawn in
