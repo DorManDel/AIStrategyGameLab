@@ -14,7 +14,7 @@ export function initSandbox(root) {
     <div class="row"><span class="tag" style="background:rgba(255,194,61,.15);color:var(--gold)">Outside the SRS</span></div>
   </div>
   <div class="sb-grid">
-    <div class="glass sb-board-wrap"><canvas id="sb-canvas"></canvas><div class="sb-result" id="sb-result" hidden></div></div>
+    <div class="glass sb-board-wrap"><button class="btn icon fs-btn" id="sb-fs" aria-label="Full screen" data-tip="Full screen. Esc to leave">${icon('expand')}</button><canvas id="sb-canvas"></canvas><div class="sb-result" id="sb-result" hidden></div></div>
     <div class="sb-side">
       <div class="glass card">
         <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -48,7 +48,7 @@ export function initSandbox(root) {
   // ---- drawing
   function size() {
     const wrap = canvas.parentElement, w = wrap.clientWidth - 2, s = st.s;
-    const cell = Math.max(6, Math.floor(Math.min(w / s.W, (innerHeight * 0.78) / s.H)));
+    const full = document.fullscreenElement === wrap, cell = Math.max(6, Math.floor(Math.min(w / s.W, (innerHeight * (full ? 0.98 : 0.78)) / s.H)));
     if (canvas.width !== cell * s.W * devicePixelRatio) {
       canvas.width = cell * s.W * devicePixelRatio; canvas.height = cell * s.H * devicePixelRatio;
       canvas.style.width = cell * s.W + 'px'; canvas.style.height = cell * s.H + 'px'; st.bg = null;
@@ -143,6 +143,7 @@ export function initSandbox(root) {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'sb-play') { st.running = !st.running; panels(); }
     if (b.id === 'sb-new') start();
+    if (b.id === 'sb-fs') { const w = canvas.parentElement; if (document.fullscreenElement) document.exitFullscreen?.(); else w.requestFullscreen?.(); }
   });
   root.addEventListener('change', e => { if (e.target.id === 'sb-n' || e.target.id === 'sb-mode') start(); });
   addEventListener('resize', () => { st.bg = null; });

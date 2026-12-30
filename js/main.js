@@ -2,6 +2,7 @@
 
 import { $, $$, icon, installTooltips, bus } from './ui/dom.js';
 import { initPlayground } from './ui/playground.js';
+import { POLICIES } from './policies/scripted.js';
 import { loadStoredModel, loadLibrary } from './ai/model-store.js';
 
 loadStoredModel();   // a model trained in an earlier visit becomes available as an opponent
@@ -58,3 +59,36 @@ await show('playground');
 const initial = location.hash.slice(1);
 if (initial && initial !== 'playground') await show(initial);
 addEventListener('hashchange', () => show(location.hash.slice(1)));
+
+// First visit: a short welcome with the four main ways to use the site (?welcome shows it again).
+const qs = new URLSearchParams(location.search);
+if ((!localStorage.getItem('asgl.welcome.v1') && !initial && !qs.has('replay')) || qs.has('welcome')) {
+  const w = document.createElement('div'); w.className = 'welcome';
+  const tile = (id, ic, title, text) => `<button class="w-tile" data-w="${id}"><b>${icon(ic)}${title}</b><span class="small">${text}</span></button>`;
+  w.innerHTML = `<div class="glass w-card"><h2 style="margin:0">Welcome to AI Strategy Game Lab</h2>
+    <p class="small" style="margin:6px 0 0">A small strategy game where trained AI models (DQN) play, learn and compete. What would you like to do?</p>
+    <div class="w-grid">
+      ${tile('play', 'sword', 'Play a match', 'You against a trained model. Every game you play teaches it.')}
+      ${tile('watch', 'eye', 'Watch the models', 'The best model against the scripted opponents, one match after another.')}
+      ${tile('sandbox', 'flag', 'Sandbox', 'Up to 6 armies, teams or all against a horde, no turn limit.')}
+      ${tile('train', 'cpu', 'Training &amp; league', 'Train in the browser, autoplay, a knockout league, the nightly results.')}
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn small" data-w="close">Skip</button></div></div>`;
+  document.body.appendChild(w);
+  w.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-w]'); if (!b && ev.target !== w) return;
+    const what = b?.dataset.w || 'close';
+    localStorage.setItem('asgl.welcome.v1', '1'); w.remove();
+    if (what === 'sandbox' || what === 'train') { location.hash = what; return; }
+    const pg = document.querySelector('#view-playground'), q = s => pg.querySelector(s);
+    pg.querySelector('[data-tut=skip]')?.click();
+    const best = Object.keys(POLICIES).find(id => id.startsWith('model:'));
+    q('#pg-setup-btn')?.click();
+    setTimeout(() => {
+      if (what === 'watch') { q('#pg-spectator').checked = true; if (best) q('#pg-p1pol').value = best; q('#pg-opp').value = 'rush'; }
+      else { q('#pg-spectator').checked = false; if (best) q('#pg-opp').value = best; }
+      q('#pg-new').click();
+      if (what === 'watch') setTimeout(() => { const l = q('#pg-loop'); if (l && !l.checked) { l.checked = true; l.dispatchEvent(new Event('change', { bubbles: true })); } }, 300);
+    }, 200);
+  });
+}

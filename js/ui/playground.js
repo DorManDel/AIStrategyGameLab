@@ -188,6 +188,12 @@ export function initPlayground(root, app) {
   }
 
   // ------------------------------------------------------------------ helpers
+  function toggleFullscreen(el) {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else el.requestFullscreen?.().catch(() => { el.classList.toggle('fake-fs'); draw(); });
+  }
+  document.addEventListener('fullscreenchange', () => setTimeout(draw, 60));
+  addEventListener('keydown', ev => { if ((ev.key === 'f' || ev.key === 'F') && !ev.ctrlKey && !ev.metaKey && !/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName) && root.offsetParent) toggleFullscreen($('.board-wrap', root)); });
   function cellFromEvent(ev) {
     const s = app.match, r = canvas.getBoundingClientRect();
     if (GL()) return glView.cellAt(ev.clientX, ev.clientY);
@@ -762,7 +768,7 @@ export function initPlayground(root, app) {
     const me = humanSide();
     if (ui.replay) return { tone: 'info', text: `Replay: phase ${ui.replay.k} of ${ui.replay.r.length}, turn ${s.turn}. Use the Replay card to step, play or jump; nothing you do changes it.` };
     if (s.result) return { tone: 'ok', text: 'The match is over. Start a new one from the result card or the setup button.' };
-    if (me < 0) return { tone: 'info', text: `Spectating: ${POLICIES[app.policies[0]].name} (blue) against ${POLICIES[app.policies[1]].name} (red). ${[0, 1].some(p => POLICIES[app.policies[p]]?.trained) ? 'Browser DQN is the network trained in this browser; the other side is a scripted policy.' : 'Both are scripted rule-based policies.'}`, spectator: true };
+    if (me < 0) return { tone: 'info', text: `Spectating: ${POLICIES[app.policies[0]].name} (blue) against ${POLICIES[app.policies[1]].name} (red). ${[0, 1].map(p => `${POLICIES[app.policies[p]].name}: ${POLICIES[app.policies[p]]?.trained ? 'a trained model' : 'scripted rules'}`).join(' · ')}.`, spectator: true };
     if (s.active !== me || ui.aiBusy) return { tone: 'wait', text: `${POLICIES[app.policies[s.active]]?.name || 'The opponent'} is playing its phase…` };
     const left = commandsLeft(s, me);
     if (ui.mode.startsWith('build')) return { tone: 'info', text: `Tap a <b>green</b> cell for the ${ui.mode === 'build-tower' ? 'Tower' : 'Barracks'}. The nearest Worker walks there and builds it. Esc or the button again cancels.` };
@@ -800,7 +806,7 @@ export function initPlayground(root, app) {
   function renderDock(s) {
     const el = $('#pg-dock', root);
     const me = humanSide();
-    if (me < 0) { el.innerHTML = `<p class="small" style="margin:0">Spectator mode: ${[0, 1].some(p => POLICIES[app.policies[p]]?.trained) ? 'the browser-trained DQN plays a scripted policy' : 'both sides are scripted'}. Use Play / Step above the board, or open the setup to play yourself.</p>`; return; }
+    if (me < 0) { el.innerHTML = `<p class="small" style="margin:0">Spectator mode: ${[0, 1].some(p => POLICIES[app.policies[p]]?.trained) ? 'a trained model is playing' : 'both sides are scripted'}. Use Play / Step above the board, or open the setup to play yourself.</p>`; return; }
     const pl = s.players[me], limit = commandLimit(s, me);
     const left = s.active === me ? commandsLeft(s, me) : limit;
     const none = !canCommand() ? 'Wait for your phase' : left <= 0 ? 'All 3 orders used — press End Phase' : '';
@@ -1045,6 +1051,7 @@ export function initPlayground(root, app) {
     if (b.id === 'pg-setup-close') $('#pg-setup', root).close();
     if (b.id === 'pg-dice') $('#pg-seed', root).value = Math.floor(Math.random() * 100000);
     if (b.id === 'pg-new') { readSetup(); $('#pg-setup', root).close(); newMatch(); }
+    if (b.id === 'pg-fs') toggleFullscreen($('.board-wrap', root));
     if (b.id === 'pg-play') { ui.running = !ui.running; if (ui.running && !app.match.result) scheduleAI(50); else { clearTimeout(ui.timer); ui.aiBusy = false; } refresh(); }
     if (b.id === 'pg-step') { ui.running = false; clearTimeout(ui.timer); ui.aiBusy = false; aiTurn(); }
   });
@@ -1121,6 +1128,7 @@ function template() {
     <div class="pg-board">
       <div class="board-wrap">
         <div class="board-frame glass">
+          <button class="btn icon fs-btn" id="pg-fs" data-tip="Full screen (F). Esc to leave" aria-label="Full screen">${icon('expand')}</button>
           <canvas id="pg-canvas" aria-label="Game board"></canvas>
           <div class="cam-ctl" id="pg-cam" hidden>
             <button class="btn small" data-cam="left" data-tip="Turn the camera left (Q)">⟲</button>
