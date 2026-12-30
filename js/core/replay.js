@@ -11,13 +11,14 @@ import { applyStrategicAction } from '../ai/actions.js';
 export const REPLAY_FORMAT = 'asgl-replay-v1';
 
 export function newRecord({ seed, dynamic = true, turnLimit = 200, controllers = ['human', 'ai'], names = [] }) {
-  return { f: REPLAY_FORMAT, seed, dyn: dynamic ? 1 : 0, tl: turnLimit, ctl: controllers, names, ph: [], end: null, at: new Date().toISOString() };
+  return { f: REPLAY_FORMAT, seed, dyn: dynamic ? 1 : 0, tl: turnLimit, ctl: controllers, names, mv: 2, ph: [], end: null, at: new Date().toISOString() };
 }
 export function recordAI(rec, player, action) { rec.ph.push([player, action]); }
 export function recordHuman(rec, player, cmds) { rec.ph.push([player, cmds.map(c => JSON.parse(JSON.stringify(c)))]); }
 export function finishRecord(rec, s) { rec.end = { turn: s.turn, hash: stateHash(s), winner: s.result?.winner ?? null, reason: s.result?.reason ?? null }; }
 
-export function configOf(rec) { return makeConfig({ dynamicObstacles: { enabled: !!rec.dyn }, match: { turnLimit: rec.tl } }); }
+// Records made before movement version 2 (no `mv`) are rebuilt with the original movement rules.
+export function configOf(rec) { return makeConfig({ dynamicObstacles: { enabled: !!rec.dyn }, match: { turnLimit: rec.tl }, movement: { version: rec.mv || 1 } }); }
 
 /** Apply phase k (0-based) to s, which must be the state after k phases. */
 export function applyPhase(s, rec, k) {

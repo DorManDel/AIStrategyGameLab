@@ -99,7 +99,9 @@ card, so the page does not grow.
 
 An order lasts over as many phases as it needs (a unit moves 3 cells per phase and keeps its goal). The
 "Since your last phase" card lists the orders that ended and why: destination reached, target destroyed, Gold node
-empty, or no route any more (then the unit is idle). Remaining routes are drawn in 2D, 2.5D and 3D.
+empty, or no route any more (then the unit is idle). Since 30.12 (movement rules version 2, kept in each replay as `mv`): a crowded destination does not
+drop a group order, your own units that are not travelling step aside for a moving unit, and a unit blocked by
+other units for 6 phases stops at the nearest free cell. Replays made before keep the original rules. Remaining routes are drawn in 2D, 2.5D and 3D.
 
 Sound (🔊 in the HUD, off by default) is synthesized with the Web Audio API: orders, phase end, hits, building,
 training, deaths, map changes, win and loss, over a soft wind ambience with an occasional bird.

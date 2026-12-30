@@ -14,6 +14,9 @@ export const CONFIG = Object.freeze({
     maxHarvestersPerNode: 2,
     generationAttempts: 10,       // UC-01 alt. flow 5a
   },
+  // Movement rules version. 1: the original rules (old replays). 2 (30.12): a crowded destination does not drop
+  // the order, own units that are not travelling step aside, and a unit blocked for 6 phases stops near its goal.
+  movement: { version: 2 },
   dynamicObstacles: {
     enabled: true,                // FR-MP-06: can be switched off
     everyNTurns: 5,               // FR-MP-03

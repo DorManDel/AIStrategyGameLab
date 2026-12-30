@@ -210,9 +210,16 @@ function orderGoal(s, u, grid) {
       if (u.cell === o.dest) return { done: true };
       const occ = occupancy(s);
       if (isStandable(s, o.dest, occ, u.id) && !reserved.has(o.dest)) return { goal: o.dest };
-      // Destination taken: nearest standable cell around it.
+      // Destination taken: nearest standable cell around it, then a little further out.
       const ring = neighbours(o.dest, s.map.width, s.map.height).concat(o.dest);
-      return { goal: nearestReachable(s, u.cell, ring, { reserved, selfId: u.id, grid }) };
+      let g = nearestReachable(s, u.cell, ring, { reserved, selfId: u.id, grid });
+      if (!crowdRules(s)) return { goal: g };
+      if (g < 0) g = nearestToCell(s, o.dest, u, reserved, grid, 3);
+      // Already as close as the crowd allows: the order is done. Otherwise wait (the order is kept):
+      // a full destination is not "no route" (FR-PF-05 makes a unit idle only when no route exists).
+      if (g < 0) return manhattan(u.cell, o.dest, s.map.width) <= 3 ? { done: true } : { wait: true };
+      if (g === u.cell) return { done: true };      // standing on the nearest free cell already: arrived
+      return { goal: g };
     }
     case 'harvest': {
       if (s.map.terrain[o.node] !== T.RESOURCE || s.map.gold[o.node] <= 0) return { done: true };
@@ -297,6 +304,7 @@ export function planUnit(s, u) {
   const grid = pathGrid(s, { avoidUnits: u.waitCount > 0, ignoreId: u.id });
   const goalInfo = orderGoal(s, u, grid);
   if (goalInfo.done) { finishOrder(s, u); return 'done'; }
+  if (goalInfo.wait) { u.route = []; return 'ok'; }
   const goal = goalInfo.goal;
   if (goal === u.cell) { u.route = []; u.routeVersion = s.map.version; return 'ok'; }
   const base = pathGrid(s);
@@ -305,6 +313,15 @@ export function planUnit(s, u) {
   if (stillValid) { u.routeVersion = s.map.version; return 'ok'; }
   const hadRoute = u.route.length > 0;
   const r = routeTo(s, u, goal, grid);
+  if (!r && crowdRules(s) && u.order.type === 'move' && u.waitCount >= 6) {
+    // Blocked by other units for 6 phases with no way around them: go to the nearest free cell that can be
+    // reached around the crowd, or stop here if that is where the unit already is (the order is not lost).
+    const near = nearestToCell(s, u.order.dest, u, reservedGoals(s, u), grid, 5);
+    const r3 = near >= 0 && near !== u.cell ? routeTo(s, u, near, grid) : null;
+    if (!r3) { log(s, 'route', `${label(u)} stopped near its destination: the cells ahead are taken.`, u.owner); finishOrder(s, u); return 'done'; }
+    u.order.dest = near; u.route = r3; u.routeVersion = s.map.version; u.replanned = true; u.waitCount = 0;
+    return 'replanned';
+  }
   if (!r) {
     // Retry without avoiding units before declaring no route.
     const r2 = goal >= 0 ? routeTo(s, u, goal, base) : null;
@@ -316,11 +333,11 @@ export function planUnit(s, u) {
       log(s, 'route', `${label(u)} has no route; it is now idle.`, u.owner);
       return 'no_route';
     }
-    u.route = r2;
-  } else u.route = r;
+    u.route = r2;           // the way is only through other units: keep counting the wait (see above)
+  } else { u.route = r; u.waitCount = 0; }
+  if (!crowdRules(s)) u.waitCount = 0;      // version 1 reset the wait after any re-plan
   u.routeVersion = s.map.version;
   u.replanned = hadRoute;
-  u.waitCount = 0;
   return hadRoute ? 'replanned' : 'ok';
 }
 
@@ -623,7 +640,8 @@ function processConstructionAndMovement(s, p) {
       const next = u.route[0];
       const occ = entityAt(s, next);
       if (s.map.terrain[next] === T.OBSTACLE || (occ && isStructure(occ))) { break; } // re-planned next phase
-      if (occ) { u.waitCount++; break; }                                              // FR-PF-06: lower ID moved first; wait
+      if (occ && occ.owner === u.owner && isUnit(occ) && !occ.route.length && crowdRules(s) && stepAside(s, occ, u)) { /* an idle unit of the same player made room */ }
+      else if (occ) { u.waitCount++; break; }                                         // FR-PF-06: lower ID moved first; wait
       u.cell = next; u.route.shift(); steps++;
       if (u.order?.type === 'attack') {
         const t = entityById(s, u.order.targetId);
@@ -635,6 +653,23 @@ function processConstructionAndMovement(s, p) {
     if (u.order?.type === 'move' && u.cell === u.order.dest) finishOrder(s, u);
     if (u.order?.type === 'retreat' && manhattan(u.cell, baseOf(s, p).cell, s.map.width) === 1) finishOrder(s, u);
   }
+}
+
+/**
+ * A unit of the same player that is not travelling (idle, harvesting, defending) and stands on the mover's next cell steps to a free neighbouring cell that is
+ * not on the mover's route (a Worker next to Gold prefers a cell next to Gold), so groups do not get stuck behind
+ * their own idle units. Returns false when there is no such cell (then the mover waits).
+ */
+const crowdRules = s => (s.cfg.movement?.version ?? 1) >= 2;
+
+function stepAside(s, idle, mover) {
+  const W = s.map.width, H = s.map.height, occ = occupancy(s), onRoute = new Set([mover.cell, ...mover.route]);
+  const nearGold = c => [c, ...neighbours(c, W, H)].some(n => s.map.terrain[n] === T.RESOURCE && s.map.gold[n] > 0);
+  const wasNearGold = idle.kind === 'worker' && nearGold(idle.cell);
+  const free = neighbours(idle.cell, W, H).filter(c => !onRoute.has(c) && isStandable(s, c, occ)).sort((a, b) => (wasNearGold ? nearGold(b) - nearGold(a) : 0) || a - b);
+  if (!free.length) return false;
+  idle.cell = free[0];
+  return true;
 }
 
 function tryStartConstruction(s, u) {
