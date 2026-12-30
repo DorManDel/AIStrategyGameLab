@@ -1,0 +1,30 @@
+{
+ "rounds": [
+  {
+   "at": "2026-12-30T01:01:42.495915+00:00",
+   "name": "auto-20261230-0059",
+   "steps": 20000,
+   "opponents": "random-valid,rush,turtle",
+   "candidate": {
+    "perOpponent": {
+     "random-valid": 0.18,
+     "rush": 0.97,
+     "turtle": 0.58
+    },
+    "mean": 0.5766666666666667,
+    "matchesPerOpponent": 100
+   },
+   "best": {
+    "file": "sb3-rv-1m.json",
+    "perOpponent": {
+     "random-valid": 0.82,
+     "rush": 1.0,
+     "turtle": 1.0
+    },
+    "mean": 0.94,
+    "matchesPerOpponent": 100
+   },
+   "promoted": false
+  }
+ ]
+}
