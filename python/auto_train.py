@@ -101,6 +101,7 @@ def main() -> int:
     ap.add_argument("--test-seeds", type=int, default=100, help="test matches per opponent (at most 100)")
     ap.add_argument("--name", default=None)
     ap.add_argument("--models", default=str(MODELS))
+    ap.add_argument("--no-collected", action="store_true", help="do not use the games collected on the site")
     a = ap.parse_args()
     models = Path(a.models)
     day = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
@@ -111,6 +112,15 @@ def main() -> int:
            "--name", name, "--no-export", "--eval-matches", "20"]
     if a.max_minutes:
         cmd += ["--max-minutes", str(a.max_minutes)]
+    # experience from the games collected on the site (tools/pull-games.mjs -> data/games/) goes into the replay buffer first
+    if not a.no_collected:
+        trans = HERE / "runs" / "collected-transitions.json"
+        (HERE / "runs").mkdir(exist_ok=True)
+        try:
+            subprocess.run(["node", str(HERE.parent / "tools" / "games-to-transitions.mjs"), str(trans)], check=True)
+            cmd += ["--prefill", str(trans)]
+        except (OSError, subprocess.CalledProcessError) as e:
+            print(f"No collected experience this round ({e}).", flush=True)
     print("Training:", " ".join(cmd), flush=True)
     subprocess.run(cmd, cwd=HERE, check=True)
 

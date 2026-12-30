@@ -149,6 +149,22 @@ def keep_awake() -> None:
 
 
 # region command line
+def prefill(model, path: Path) -> int:
+    """Adds experience from collected games (same features and reward as the environment) to the replay buffer."""
+    if not path.exists():
+        return 0
+    d = json.loads(path.read_text(encoding="utf-8"))
+    rb, n_env = model.replay_buffer, model.replay_buffer.n_envs
+    obs, nxt = np.asarray(d["obs"], dtype=np.float32), np.asarray(d["next"], dtype=np.float32)
+    act, rew, done = np.asarray(d["act"], dtype=np.int64), np.asarray(d["rew"], dtype=np.float32), np.asarray(d["done"], dtype=np.float32)
+    n = (len(act) // n_env) * n_env
+    n = min(n, (rb.buffer_size // 2) * n_env)            # at most half of the buffer, so new play still counts most
+    for i in range(0, n, n_env):
+        s = slice(i, i + n_env)
+        rb.add(obs[s], nxt[s], act[s], rew[s], done[s], [{} for _ in range(n_env)])
+    return n
+
+
 def parse() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--steps", type=int, default=1_000_000, help="total steps, including those before --resume")
@@ -162,6 +178,7 @@ def parse() -> argparse.Namespace:
     ap.add_argument("--mask", action="store_true", help="train on valid actions only (not the SRS setting)")
     ap.add_argument("--resume", action="store_true", help="continue this run if it was started before")
     ap.add_argument("--max-minutes", type=float, default=0, help="stop and keep the best model after this long (0: no limit)")
+    ap.add_argument("--prefill", default=None, help="JSON of transitions from collected games (tools/games-to-transitions.mjs) put in the replay buffer first")
     ap.add_argument("--no-export", action="store_true", help="keep the best model in runs/ only, not in ../models/ (auto_train.py decides)")
     a = ap.parse_args()
     a.name = a.name or f"{a.opponent}-{a.steps // 1000}k"
@@ -198,6 +215,8 @@ def main():
                      exploration_fraction=0.2, exploration_final_eps=0.05, policy_kwargs={"net_arch": [128, 128]},
                      seed=a.seed, verbose=0, device="cpu")
 
+    if a.prefill and not can_resume:
+        print(f"Replay buffer: {prefill(model, Path(a.prefill)):,} transitions from collected games.", flush=True)
     status = RunStatus(out, a.name, targetSteps=a.steps, opponent=a.opponent, turnLimit=a.turns, mask=a.mask)
     cb = EvalAndKeepBest(a, out, status, best)
     print(f"SB3 DQN: {a.steps:,} steps vs {a.opponent}, {a.envs} game(s) in parallel. Ctrl+C stops and saves.", flush=True)
