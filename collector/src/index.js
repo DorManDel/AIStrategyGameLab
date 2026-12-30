@@ -32,23 +32,35 @@ export default {
         && [0, 1, null].includes(g.winner ?? null) && Number.isInteger(g.turn) && g.turn >= 0 && g.turn <= 1000
         && (g.client == null || (typeof g.client === 'string' && /^[a-z0-9]{6,32}$/.test(g.client)));
       if (!ok) return json({ error: 'invalid' }, 400, origin);
-      const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM games').first();
-      if (n >= MAX_ROWS) return json({ error: 'full' }, 507, origin);
-      const r = await env.DB.prepare('INSERT INTO games (at, kind, p0, p1, winner, turn, code, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(new Date().toISOString(), g.kind, names[0], names[1], g.winner ?? null, g.turn, g.code, g.client ?? null).run();
+      // Counting with COUNT(*) reads every row (D1 bills rows read): the totals live in small counter tables instead.
+      const total = await env.DB.prepare("SELECT n FROM counts WHERE k = 'games'").first();
+      if ((total?.n ?? 0) >= MAX_ROWS) return json({ error: 'full' }, 507, origin);
+      const w = g.winner ?? null;
+      const [r] = await env.DB.batch([
+        env.DB.prepare('INSERT INTO games (at, kind, p0, p1, winner, turn, code, client) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(new Date().toISOString(), g.kind, names[0], names[1], w, g.turn, g.code, g.client ?? null),
+        env.DB.prepare("INSERT INTO counts (k, n) VALUES ('games', 1), (?, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1").bind('kind:' + g.kind),
+        env.DB.prepare('INSERT INTO pairs (p0, p1, n, w0, w1) VALUES (?, ?, 1, ?, ?) ON CONFLICT(p0, p1) DO UPDATE SET n = n + 1, w0 = w0 + excluded.w0, w1 = w1 + excluded.w1')
+          .bind(names[0], names[1], w === 0 ? 1 : 0, w === 1 ? 1 : 0),
+      ]);
       return json({ id: r.meta.last_row_id }, 201, origin);
     }
 
     if (req.method === 'GET' && url.pathname === '/') {
-      const row = await env.DB.prepare('SELECT COUNT(*) AS n FROM games').first();
+      const row = await env.DB.prepare("SELECT n FROM counts WHERE k = 'games'").first();
       return json({ service: 'AI Strategy Game Lab game collector', status: 'ok', games: row?.n ?? 0,
         site: 'https://dormandel.github.io/AIStrategyGameLab/', endpoints: ['POST /v1/games', 'GET /v1/stats'] }, 200, origin);
     }
     if (req.method === 'GET' && url.pathname === '/v1/stats') {
-      const total = await env.DB.prepare('SELECT kind, COUNT(*) AS n FROM games GROUP BY kind').all();
-      const pairs = await env.DB.prepare(`SELECT p0, p1, COUNT(*) AS n, SUM(winner = 0) AS w0, SUM(winner = 1) AS w1
-        FROM games GROUP BY p0, p1 ORDER BY n DESC LIMIT 50`).all();
-      return json({ total: total.results, pairs: pairs.results }, 200, origin);
+      // answered from the counter tables and cached for a minute at the edge
+      const cache = caches.default, key = new Request(url.origin + '/v1/stats');
+      const hit = await cache.match(key);
+      if (hit) { const body = await hit.text(); return new Response(body, { headers: { 'Content-Type': 'application/json', ...cors(origin) } }); }
+      const total = await env.DB.prepare("SELECT substr(k, 6) AS kind, n FROM counts WHERE k LIKE 'kind:%'").all();
+      const pairs = await env.DB.prepare('SELECT p0, p1, n, w0, w1 FROM pairs ORDER BY n DESC LIMIT 50').all();
+      const body = JSON.stringify({ total: total.results, pairs: pairs.results });
+      await cache.put(key, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' } }));
+      return new Response(body, { headers: { 'Content-Type': 'application/json', ...cors(origin) } });
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/games') {
