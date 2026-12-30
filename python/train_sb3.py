@@ -99,6 +99,7 @@ class EvalAndKeepBest(BaseCallback):
     def _on_training_start(self) -> None:
         self.next = (self.num_timesteps // self.every + 1) * self.every
         self.t0, self.n0, self.beat = time.time(), self.num_timesteps, 0.0
+        self.started = time.time()
 
     def progress(self) -> dict:
         rate = (self.num_timesteps - self.n0) / max(1e-9, time.time() - self.t0)
@@ -107,6 +108,10 @@ class EvalAndKeepBest(BaseCallback):
                 "etaMinutes": round(left / rate / 60) if rate else None, "bestWinRate": max(self.best, 0)}
 
     def _on_step(self) -> bool:
+        if self.a.max_minutes and time.time() - self.started > self.a.max_minutes * 60:
+            print(f"Time limit of {self.a.max_minutes:g} min reached at step {self.num_timesteps:,}.", flush=True)
+            self.validate()
+            return False                                        # stops model.learn; the best model is kept
         if time.time() - self.beat > 30:                      # a sign of life for whoever is watching
             self.beat = time.time()
             self.status.update("training", **self.progress())
@@ -123,7 +128,7 @@ class EvalAndKeepBest(BaseCallback):
         if wr > self.best:
             self.best = wr
             self.model.save(self.out / "best_model.zip")
-            export(str(self.out / "best_model.zip"), f"SB3 {self.a.name}",
+            if not self.a.no_export: export(str(self.out / "best_model.zip"), f"SB3 {self.a.name}",
                    {"steps": self.num_timesteps, "opponent": self.a.opponent, "opponentId": self.a.opponent,
                     "winRate": wr, "valWinRate": wr, "valN": n, "valLo": lo, "valHi": hi,
                     "turnLimit": self.a.turns, "maskTraining": self.a.mask})
@@ -156,6 +161,8 @@ def parse() -> argparse.Namespace:
     ap.add_argument("--name", default=None)
     ap.add_argument("--mask", action="store_true", help="train on valid actions only (not the SRS setting)")
     ap.add_argument("--resume", action="store_true", help="continue this run if it was started before")
+    ap.add_argument("--max-minutes", type=float, default=0, help="stop and keep the best model after this long (0: no limit)")
+    ap.add_argument("--no-export", action="store_true", help="keep the best model in runs/ only, not in ../models/ (auto_train.py decides)")
     a = ap.parse_args()
     a.name = a.name or f"{a.opponent}-{a.steps // 1000}k"
     return a

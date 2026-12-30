@@ -13,6 +13,7 @@ import { applyStrategicAction, actionMask } from './actions.js';
 import { extractFeatures } from './features.js';
 import { advantageInputs, computeReward } from './reward.js';
 import { POLICIES } from '../policies/scripted.js';
+import { hashSeed } from '../core/rng.js';
 
 export const OBS_SIZE = 41;
 export const N_ACTIONS = 10;
@@ -28,7 +29,9 @@ export class StrategyEnv {
    */
   constructor(cfg, opts = {}) {
     this.cfg = cfg;
-    this.opponent = opts.opponent || 'random-valid';
+    // one id, or several separated by commas: then each match draws one from its seed (uniform, as M6's OpponentSampler)
+    this.pool = String(opts.opponent || 'random-valid').split(',').map(x => x.trim()).filter(Boolean);
+    this.opponent = this.pool[0];
     this.sideMode = opts.side ?? 'alternate';
     this.mode = opts.mode || 'training';
     this.maxSteps = opts.maxSteps || Infinity;
@@ -41,6 +44,7 @@ export class StrategyEnv {
     this.side = this.sideMode === 'alternate' ? this.episodes % 2 : this.sideMode;
     this.episodes++;
     this.seed = seed;
+    if (this.pool.length > 1) this.opponent = this.pool[hashSeed(seed, 'opponent') % this.pool.length];
     this.steps = 0;
     this.invalid = 0;
     this.state = createMatch(this.cfg, seed, { controllers: ['ai', 'ai'] });
@@ -59,7 +63,7 @@ export class StrategyEnv {
   mask() { return actionMask(this.state, this.side); }
 
   info(extra = {}) {
-    return { mask: this.mask(), side: this.side, turn: this.state.turn, result: this.state.result, ...extra };
+    return { mask: this.mask(), side: this.side, turn: this.state.turn, result: this.state.result, opponent: this.opponent, ...extra };
   }
 
   step(action) {

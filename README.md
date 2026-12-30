@@ -66,6 +66,16 @@ V looks from straight above, H resets. A drag never counts as a click; clicks st
 code. The 2D board stays the reference view; the rules, routes and highlights are the same in both
 (`js/ui/iso.js`, tested in `tests/iso.test.js`).
 
+## Automatic training (GitHub Actions)
+
+`.github/workflows/nightly-train.yml` runs every night (and from **Actions > nightly-train > Run workflow**, with
+steps, minutes and opponents): it trains an SB3 DQN against a mix of opponents (`random-valid,rush,turtle`; each
+match draws one from its seed, as M6's `OpponentSampler`), then plays the new model and the current best on the
+same 100 unseen test matches per opponent. Only if the new one wins more is it committed to `models/` and marked
+`best` in `models/index.json`; the site shows it at once. Every round, promoted or not, is added to
+`models/history.json`, and its table appears in the run's summary. By hand: `cd python && python auto_train.py`.
+`tests.yml` runs the JS tests on every push.
+
 ## Long training runs (a window that keeps running)
 
 Two ways, both save the best model to `models/`, and the site lists every model there as a player

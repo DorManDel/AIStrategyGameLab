@@ -18,14 +18,14 @@ process.on('SIGINT', () => {});
 let env = null;
 const out = m => process.stdout.write(JSON.stringify(m) + '\n');
 const info = i => ({ mask: i.mask, side: i.side, turn: i.turn, invalid: !!i.invalid, executed: i.executed ?? null,
-  outcome: i.outcome ?? null, result: i.result ? { winner: i.result.winner, reason: i.result.reason } : null });
+  outcome: i.outcome ?? null, opponent: i.opponent ?? null, result: i.result ? { winner: i.result.winner, reason: i.result.reason } : null });
 
 createInterface({ input: process.stdin }).on('line', line => {
   let m;
   try { m = JSON.parse(line); } catch { out({ error: 'not JSON' }); return; }
   try {
     if (m.cmd === 'init') {
-      if (!POLICIES[m.opponent ?? 'random-valid']) throw new Error(`unknown opponent ${m.opponent}`);
+      for (const id of String(m.opponent ?? 'random-valid').split(',')) if (!POLICIES[id.trim()]) throw new Error(`unknown opponent ${id}`);
       const cfg = makeConfig({ dynamicObstacles: { enabled: m.dynamic ?? true }, match: { turnLimit: m.turnLimit ?? 200 } });
       env = new StrategyEnv(cfg, { opponent: m.opponent ?? 'random-valid', side: m.side ?? 'alternate', mode: m.mode ?? 'training' });
       out({ ok: true });

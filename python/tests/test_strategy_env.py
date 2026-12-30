@@ -56,3 +56,13 @@ def test_episode_terminates_at_the_turn_limit():
         assert term and not trunc                     # DR-04: the turn limit ends the episode
     finally:
         e.close()
+
+
+def test_opponent_pool_draws_per_match_from_the_seed():
+    e = StrategyEnv(opponent="rush,turtle")
+    try:
+        seen = {s: e.reset(seed=s)[1]["opponent"] for s in range(1, 13)}
+        assert set(seen.values()) == {"rush", "turtle"}                     # both are drawn
+        assert all(e.reset(seed=s)[1]["opponent"] == o for s, o in seen.items())   # same seed, same opponent
+    finally:
+        e.close()
