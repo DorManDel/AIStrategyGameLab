@@ -139,9 +139,23 @@ export function initPlayground(root, app) {
     ui.recap = { turn: s.turn, action: ui.lastAI[p] ? ACTIONS[ui.lastAI[p].executed] : null, policy: POLICIES[app.policies[p]].name, evs, lost };
   }
 
+  // ------------------------------------------------------------------ 3D (WebGL) view, loaded on first use
+  let glView = null, glLoading = null;
+  const GL = () => (app.settings.gl && glView ? glView : null);
+  const cam3 = () => !!(app.settings.view3d || app.settings.gl);       // a board with a camera (2.5D or 3D)
+  function ensureGL() {
+    if (glView || glLoading) return glLoading;
+    glLoading = import('./three-view.js')
+      .then(m => m.createGLView($('.board-frame', root), { tick: () => draw() }))
+      .then(v => { glView = v; $('.board-frame', root).glView = v; syncView3d(); draw(); return v; })
+      .catch(e => { app.settings.gl = false; glLoading = null; $('#pg-gl', root).checked = false; ui.notice = { ok: false, text: '3D view could not start (WebGL): ' + e.message }; syncView3d(); refresh(); });
+    return glLoading;
+  }
+
   // ------------------------------------------------------------------ helpers
   function cellFromEvent(ev) {
     const s = app.match, r = canvas.getBoundingClientRect();
+    if (GL()) return glView.cellAt(ev.clientX, ev.clientY);
     if (app.settings.view3d && ui.layout) return cellAt(ui.layout, ev.clientX - r.left, ev.clientY - r.top);
     const x = Math.floor((ev.clientX - r.left) / r.width * s.map.width);
     const y = Math.floor((ev.clientY - r.top) / r.height * s.map.height);
@@ -322,13 +336,13 @@ export function initPlayground(root, app) {
     raf = requestAnimationFrame(loop);
   }
   // slow redraw for the pulsing idle rings
-  setInterval(() => { if (app.view === 'playground' && !document.hidden && app.match && !app.settings.view3d && idleWorkers(app.match).length) draw(); }, 140);
+  setInterval(() => { if (app.view === 'playground' && !document.hidden && app.match && !cam3() && idleWorkers(app.match).length) draw(); }, 140);
   // the 2.5D board is alive (flags, trees, picks, sparkles): about 20 frames a second while it is shown
-  setInterval(() => { if (app.view === 'playground' && !document.hidden && app.match && app.settings.view3d) draw(); }, 50);
+  setInterval(() => { if (app.view === 'playground' && !document.hidden && app.match && app.settings.view3d && !GL()) draw(); }, 50);
 
   function draw() {
     const s = app.match; if (!s) return;
-    const fit = fitCanvas(canvas), iso = !!app.settings.view3d, W = s.map.width, now = performance.now();
+    const fit = fitCanvas(canvas), gl = GL(), iso = !!app.settings.view3d || !!gl, W = s.map.width, now = performance.now();
     let ctx = fit.ctx, size = fit.w, cs = size / W, tag = null;
     const items = [];
     if (iso) {
@@ -337,7 +351,7 @@ export function initPlayground(root, app) {
       if (ground.width !== W * GROUND_CELL) ground.width = ground.height = W * GROUND_CELL;
       ctx = ground.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); size = W * GROUND_CELL; cs = GROUND_CELL;
     }
-    if (iso) drawIsoTerrain(ctx, size, s.map); else drawTerrain(ctx, size, s.map, { goldPerNode: s.cfg.map.goldPerNode });
+    if (gl) { /* the 3D view draws its own ground */ } else if (iso) drawIsoTerrain(ctx, size, s.map); else drawTerrain(ctx, size, s.map, { goldPerNode: s.cfg.map.goldPerNode });
 
     if (ui.flash.length && now - ui.flashT < 1600) {
       const a = 1 - (now - ui.flashT) / 1600;
@@ -423,7 +437,13 @@ export function initPlayground(root, app) {
       if (status) drawStatus(ctx, cs, x, y, status, now);
     }
     if (!iso && now - ui.shotT < 700) drawCombat(ctx, cs, W, ui.shots, 1 - (now - ui.shotT) / 700);
-    if (iso) {
+    if (gl) {
+      fit.ctx.clearRect(0, 0, fit.w, fit.h);
+      const live = now - ui.shotT < 1000;
+      gl.update({ s, items, now, hover: ui.pointerType === 'touch' ? -1 : ui.hover, goldPerNode: s.cfg.map.goldPerNode,
+        shots: live ? { list: ui.shots, p: (now - ui.shotT) / 1000 } : null,
+        shotsFrom: live ? new Map(ui.shots.map(x => [x.from, x.to])) : null });
+    } else if (iso) {
       const L = ui.layout = layout(ui.cam, fit.w, fit.h, W, s.map.height), dpr = canvas.width / fit.w;
       drawGround(fit.ctx, L, ground, fit.w, fit.h, dpr);
       drawStanding(fit.ctx, L, s.map, items, { goldPerNode: s.cfg.map.goldPerNode, t: now, tag, shots: now - ui.shotT < 1000 ? { list: ui.shots, p: (now - ui.shotT) / 1000 } : null });
@@ -432,14 +452,27 @@ export function initPlayground(root, app) {
   }
   let ground = null;
   function syncView3d() {
-    const on = !!app.settings.view3d;
+    const on = cam3();
     $('#pg-cam', root).hidden = !on;
+    for (const b of root.querySelectorAll('[data-cam="follow"],[data-cam="pov"]')) b.hidden = !app.settings.gl;
+    if (app.settings.gl) ensureGL();
+    glView?.setVisible(!!app.settings.gl);
     canvas.style.touchAction = on ? 'none' : '';                    // the page must not scroll while panning the board
     canvas.style.cursor = on ? 'grab' : '';
     ui.layout = null;
   }
   function camera(action) {
     const s = app.match; if (!s) return;
+    if (GL()) {
+      const sel = selEntities(), cells = (sel.length ? sel : [baseOf(s, Math.max(0, humanSide()))].filter(Boolean)).map(e => e.cell);
+      const unit = sel.find(isUnit)?.id;
+      if ((action === 'follow' || action === 'pov') && unit == null) { ui.notice = { ok: false, text: 'Select a unit first, then follow it or look through its eyes.' }; refresh(); return; }
+      const on = glView.camera(action, { cells, unit });
+      if (action === 'top') $('[data-cam="top"]', root)?.classList.toggle('active', !!on);
+      for (const m of ['follow', 'pov']) $(`[data-cam="${m}"]`, root)?.classList.toggle('active', glView.mode === m);
+      if (action === 'home') $('[data-cam="top"]', root)?.classList.remove('active');
+      return;
+    }
     const W = s.map.width, H = s.map.height;
     stepCamera(ui.cam, 0, W, H);                                   // fills in the centre the first time
     if (action === 'left' || action === 'right') turnCamera(ui.cam, action === 'left' ? -1 : 1);
@@ -474,6 +507,23 @@ export function initPlayground(root, app) {
     const s = app.match, prev = gest.pts.get(ev.pointerId); if (!s || !prev) return false;
     const cur = rel(ev), r = canvas.getBoundingClientRect(), W = s.map.width, H = s.map.height;
     gest.pts.set(ev.pointerId, cur);
+    if (GL()) {
+      if (gest.pts.size === 1) {
+        gest.travel += Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
+        if (gest.travel < 6) return true;
+        gest.moved = true;
+        if (ev.shiftKey || ev.buttons === 4) glView.orbit(cur[0] - prev[0], cur[1] - prev[1]); else glView.pan(cur[0] - prev[0], cur[1] - prev[1]);
+      } else if (gest.pts.size === 2) {
+        const [a, b] = [...gest.pts.entries()], other = a[0] === ev.pointerId ? b[1] : a[1];
+        const d0 = Math.hypot(prev[0] - other[0], prev[1] - other[1]), d1 = Math.hypot(cur[0] - other[0], cur[1] - other[1]);
+        let da = Math.atan2(cur[1] - other[1], cur[0] - other[0]) - Math.atan2(prev[1] - other[1], prev[0] - other[0]);
+        if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
+        gest.moved = true;
+        if (d0 > 0) glView.zoom(d1 / d0);
+        glView.orbit(-da / 0.008, 0);
+      }
+      return true;
+    }
     if (gest.pts.size === 1) {
       gest.travel += Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
       if (gest.travel < 6) return true;
@@ -859,7 +909,7 @@ export function initPlayground(root, app) {
   // ------------------------------------------------------------------ events
   canvas.addEventListener('pointermove', ev => {
     ui.pointerType = ev.pointerType || 'mouse';
-    if (app.settings.view3d && onGesture(ev) && gest.moved) return;
+    if (cam3() && onGesture(ev) && gest.moved) return;
     if (ui.pointerType === 'touch') return;
     const c = cellFromEvent(ev);
     if (c !== ui.hover) { ui.hover = c; canvas.dataset.tip = app.match ? describeCell(app.match, c) : ''; draw(); }
@@ -867,7 +917,7 @@ export function initPlayground(root, app) {
   canvas.addEventListener('pointerleave', () => { if (ui.pointerType !== 'touch') { ui.hover = -1; canvas.dataset.tip = ''; draw(); } });
   canvas.addEventListener('pointerdown', ev => {
     ui.pointerType = ev.pointerType || 'mouse';
-    if (!app.settings.view3d) return;
+    if (!cam3()) return;
     if (gest.pts.size === 0) { gest.moved = false; gest.travel = 0; }
     gest.pts.set(ev.pointerId, rel(ev));
     try { canvas.setPointerCapture(ev.pointerId); } catch { /* not capturable */ }
@@ -880,8 +930,9 @@ export function initPlayground(root, app) {
   canvas.addEventListener('pointerup', endGesture);
   canvas.addEventListener('pointercancel', endGesture);
   canvas.addEventListener('wheel', ev => {
-    if (!app.settings.view3d || !app.match) return;
+    if (!cam3() || !app.match) return;
     ev.preventDefault();
+    if (GL()) { if (ev.ctrlKey) glView.tilt(-ev.deltaY * 0.002); else glView.zoom(Math.exp(-ev.deltaY * 0.0015)); return; }
     zoomAt(...rel(ev), Math.exp(-ev.deltaY * 0.0015));
     draw();
   }, { passive: false });
@@ -938,7 +989,8 @@ export function initPlayground(root, app) {
     }
     if (e.target.id === 'pg-spectator') $('#pg-p1pol-wrap', root).style.display = e.target.checked ? '' : 'none';
     if (e.target.id === 'pg-routes') { ui.showRoutes = e.target.checked; draw(); }
-    if (e.target.id === 'pg-3d') { app.settings.view3d = e.target.checked; syncView3d(); draw(); }
+    if (e.target.id === 'pg-3d') { app.settings.view3d = e.target.checked; if (e.target.checked) { app.settings.gl = false; $('#pg-gl', root).checked = false; } syncView3d(); draw(); }
+    if (e.target.id === 'pg-gl') { app.settings.gl = e.target.checked; if (e.target.checked) { app.settings.view3d = false; $('#pg-3d', root).checked = false; } syncView3d(); draw(); }
   });
 
   function syncSetup() {
@@ -947,7 +999,7 @@ export function initPlayground(root, app) {
     $('#pg-opp', root).innerHTML = opts; $('#pg-p1pol', root).innerHTML = opts;
     $('#pg-turns', root).value = String(st.turnLimit || 200);
     $('#pg-seed', root).value = st.seed; $('#pg-opp', root).value = st.opponent; $('#pg-dyn', root).checked = st.dynamic;
-    $('#pg-spectator', root).checked = st.spectator; $('#pg-p1pol', root).value = st.p1policy; $('#pg-routes', root).checked = ui.showRoutes; $('#pg-3d', root).checked = !!st.view3d; syncView3d();
+    $('#pg-spectator', root).checked = st.spectator; $('#pg-p1pol', root).value = st.p1policy; $('#pg-routes', root).checked = ui.showRoutes; $('#pg-3d', root).checked = !!st.view3d; $('#pg-gl', root).checked = !!st.gl; syncView3d();
     $('#pg-p1pol-wrap', root).style.display = st.spectator ? '' : 'none';
   }
   function readSetup() {
@@ -971,14 +1023,17 @@ export function initPlayground(root, app) {
     else if (k === 'w') $('[data-act="train-worker"]', root)?.click();
     else if (k === 's') $('[data-act="train-soldier"]', root)?.click();
     else if (k === 'i') selectGroup('idle');
-    else if (app.settings.view3d && (k === 'q' || k === 'e')) camera(k === 'q' ? 'left' : 'right');
-    else if (app.settings.view3d && (k === '+' || k === '=' || k === '-')) camera(k === '-' ? 'out' : 'in');
-    else if (app.settings.view3d && k === 'f') camera('focus');
-    else if (app.settings.view3d && k === 'v') camera('top');
-    else if (app.settings.view3d && k === 'h') camera('home');
+    else if (cam3() && (k === 'q' || k === 'e')) camera(k === 'q' ? 'left' : 'right');
+    else if (cam3() && (k === '+' || k === '=' || k === '-')) camera(k === '-' ? 'out' : 'in');
+    else if (cam3() && k === 'f') camera('focus');
+    else if (cam3() && k === 'v') camera('top');
+    else if (cam3() && k === 'h') camera('home');
+    else if (GL() && k === 'g') camera('follow');
+    else if (GL() && k === 'o') camera('pov');
   });
 
   new ResizeObserver(() => draw()).observe($('.board-frame', root));
+  if (cam3()) syncView3d();                                         // ?view=3d or ?view=gl
   newMatch();
   const replayParam = new URLSearchParams(location.search).get('replay');
   if (replayParam) decodeRecord(replayParam).then(enterReplay).catch(e => { ui.notice = { ok: false, text: 'Replay link: ' + e.message }; refresh(); });
@@ -1006,6 +1061,8 @@ function template() {
             <button class="btn small" data-cam="focus" data-tip="Zoom to the selected units, or to your Base (F)">◎</button>
             <button class="btn small" data-cam="top" data-tip="View from straight above, and back (V)">⊤</button>
             <button class="btn small" data-cam="home" data-tip="Reset the camera (H)">⌂</button>
+            <button class="btn small" data-cam="follow" data-tip="Follow the selected unit (G)" hidden>⌖</button>
+            <button class="btn small" data-cam="pov" data-tip="Through the selected unit's eyes (O)" hidden>👁</button>
           </div>
           <div class="phase-banner" id="pg-banner"></div>
           <div class="board-overlay" id="pg-overlay"></div>
@@ -1039,6 +1096,7 @@ function template() {
         <label class="toggle" data-tip="Every 5th turn up to 3 cells toggle between open and obstacle (FR-MP-03)"><input type="checkbox" id="pg-dyn" checked>Dynamic obstacles</label>
         <label class="toggle"><input type="checkbox" id="pg-routes" checked>Show unit routes</label>
         <label class="toggle" data-tip="Isometric board. Drag to move the view, Shift+drag (or two fingers) to turn it freely, wheel or pinch to zoom; Q / E turn by 90°, F focuses the selection, V looks from above, H resets. The 2D board stays the reference view."><input type="checkbox" id="pg-3d">2.5D view</label>
+        <label class="toggle" data-tip="Real 3D (WebGL, three.js) with light, shadows and animated units. Drag to move, Shift+drag to turn and tilt, wheel to zoom, Ctrl+wheel to tilt (low like a strategy game, or from above); G follows the selected unit, O looks through its eyes."><input type="checkbox" id="pg-gl">3D view</label>
         <label class="toggle" data-tip="Watch two scripted opponents play each other"><input type="checkbox" id="pg-spectator">Spectator mode</label>
         <div class="field" id="pg-p1pol-wrap" style="display:none"><label for="pg-p1pol">Player 1 policy</label><select class="input" id="pg-p1pol">${opts}</select></div>
         <button class="btn primary" id="pg-new">${icon('restart')}Start new match</button>

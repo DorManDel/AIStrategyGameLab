@@ -41,6 +41,20 @@ Core logic and pathfinding run headless under Node 18+ (no packages needed):
 npm test        # or: node --test tests/*.test.js
 ```
 
+## 3D view (WebGL)
+
+**3D view** in the Playground's setup (or `?view=gl`) draws the same match with three.js: light and soft shadows,
+grass tiles, rocks and pine groves, gold crystals that shrink as a node empties, a keep with turrets and waving
+flags, barracks, towers, scaffolding while building, and animated units (the CC0 robot model, see `CREDITS.md`):
+they walk while moving, strike while harvesting, building or attacking, and fall when they die; Workers carry a
+pick, Soldiers a spear and a shield in the team colour. Shots fly on an arc. It is loaded only when turned on
+(three.js is in `js/vendor/three/`, about 200 KB gzipped).
+
+Camera: drag to move, Shift+drag (or two fingers) to turn and tilt, wheel or pinch to zoom, **Ctrl+wheel to tilt**
+from a low strategy-game angle up to straight above; buttons and keys as in 2.5D (Q/E turn 90°, F focus, V top,
+H reset), plus **G follow** the selected unit and **O look through its eyes** (POV). Clicks pick cells by ray,
+so orders work the same as on the 2D board.
+
 ## Replays and game logs
 
 Every Playground match is recorded as its seed, settings and what each phase did (an AI phase: its strategic
