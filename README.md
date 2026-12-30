@@ -90,6 +90,20 @@ same 100 unseen test matches per opponent. Only if the new one wins more is it c
 `models/history.json`, and its table appears in the run's summary. By hand: `cd python && python auto_train.py`.
 `tests.yml` runs the JS tests on every push.
 
+## Training center, orders, sound
+
+The **Training** tab gathers every way the models learn: train a small DQN in this browser (live curves), Autoplay
+(collect games while the tab is open; each of the latest matches has **Replay** and **3D** buttons that open it in
+the Playground), and the nightly GitHub training with its rounds and the collected games. Lists scroll inside their
+card, so the page does not grow.
+
+An order lasts over as many phases as it needs (a unit moves 3 cells per phase and keeps its goal). The
+"Since your last phase" card lists the orders that ended and why: destination reached, target destroyed, Gold node
+empty, or no route any more (then the unit is idle). Remaining routes are drawn in 2D, 2.5D and 3D.
+
+Sound (🔊 in the HUD, off by default) is synthesized with the Web Audio API: orders, phase end, hits, building,
+training, deaths, map changes, win and loss, over a soft wind ambience with an occasional bird.
+
 ## Autoplay and collected games
 
 **AI Lab > Autoplay** plays matches between the site's trained models and the scripted opponents in a background

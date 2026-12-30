@@ -1,4 +1,4 @@
-// Application shell: navigation between six independent views (single page, hash routing).
+// Application shell: navigation between independent views (single page, hash routing).
 
 import { $, $$, icon, installTooltips, bus } from './ui/dom.js';
 import { initPlayground } from './ui/playground.js';
@@ -11,6 +11,7 @@ const VIEWS = [
   { id: 'playground', label: 'Playground', icon: 'grid', load: async el => initPlayground(el, app) },
   { id: 'pathfinding', label: 'Pathfinding Lab', icon: 'route', load: async el => (await import('./ui/pathlab.js')).initPathLab(el, app) },
   { id: 'ai', label: 'AI Lab', icon: 'brain', load: async el => (await import('./ui/ailab.js')).initAILab(el, app) },
+  { id: 'train', label: 'Training', icon: 'cpu', load: async el => (await import('./ui/training.js')).initTraining(el, app) },
   { id: 'rules', label: 'Game Rules', icon: 'book', load: async el => (await import('./ui/rules.js')).initRules(el, app) },
   { id: 'architecture', label: 'Architecture', icon: 'layers', load: async el => (await import('./ui/architecture.js')).initArchitecture(el, app) },
   { id: 'experiments', label: 'Experiments', icon: 'flask', load: async el => (await import('./ui/experiments.js')).initExperiments(el, app) },

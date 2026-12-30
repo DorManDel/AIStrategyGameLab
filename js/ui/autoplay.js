@@ -37,7 +37,7 @@ export function initAutoplay(el) {
         const [a, b] = data.rec.names, w = data.rec.end.winner;
         const key = `${a} vs ${b}`, r = (A.wins[key] ??= { n: 0, w0: 0, w1: 0 });
         r.n++; if (w === 0) r.w0++; if (w === 1) r.w1++;
-        A.last = [{ ...data.rec, ms: data.ms }, ...A.last].slice(0, 6);
+        A.last = [{ ...data.rec, ms: data.ms, code: data.code }, ...A.last].slice(0, 40);
         if (await shareGame(data.rec, data.code, 'auto')) A.sent++;
         render();
       } else if (data.type === 'error') { A.error = data.message; stop(); }
@@ -65,9 +65,13 @@ export function initAutoplay(el) {
         <div class="metric"><div class="k">Shared</div><div class="v">${A.sent}</div><div class="tiny dim">${share.checked ? 'sharing on' : 'sharing off'}</div></div>
         <div class="metric"><div class="k">In the collector</div><div class="v">${total ?? '—'}</div><div class="tiny dim"><a href="#" id="ap-refresh">refresh</a></div></div>
       </div>
-      ${rows ? `<table class="tbl small" style="margin-top:8px"><thead><tr><th>Blue (P1)</th><th>Red (P2)</th><th>Matches</th><th>P1 wins</th><th>P2 wins</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
-      ${A.last.length ? `<p class="tiny dim" style="margin:6px 0 0">Last: ${A.last.map(g => `${nameOf(g.names[0])} vs ${nameOf(g.names[1])} → ${g.end.winner == null ? 'draw' : 'P' + (g.end.winner + 1)} (turn ${g.end.turn}, ${g.ms} ms)`).join(' · ')}</p>` : ''}`;
+      ${rows ? `<div class="scroll-box" style="margin-top:8px"><table class="tbl small"><thead><tr><th>Blue (P1)</th><th>Red (P2)</th><th>Matches</th><th>P1 wins</th><th>P2 wins</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+      ${A.last.length ? `<h3 class="small" style="margin:8px 0 4px">Latest matches</h3><div class="scroll-box stack" style="gap:3px;max-height:220px">${A.last.map((g, i) => `<div class="row" style="justify-content:space-between;gap:6px"><span class="tiny">${nameOf(g.names[0])} vs ${nameOf(g.names[1])} → ${g.end.winner == null ? 'draw' : 'P' + (g.end.winner + 1) + ' wins'} · turn ${g.end.turn} · seed ${g.seed}</span><span class="row" style="gap:4px"><button class="btn small" data-ap-replay="${i}" data-tip="Watch this match in the Playground (new tab)">${icon('play')}Replay</button><button class="btn small" data-ap-replay3d="${i}" data-tip="Watch it in the 3D view (new tab)">3D</button></span></div>`).join('')}</div>` : ''}`;
     $('#ap-refresh', el)?.addEventListener('click', e => { e.preventDefault(); refreshServer(); });
+    for (const b of el.querySelectorAll('[data-ap-replay],[data-ap-replay3d]')) b.addEventListener('click', () => {
+      const g = A.last[+(b.dataset.apReplay ?? b.dataset.apReplay3d)]; if (!g) return;
+      window.open(`./?${b.dataset.apReplay3d != null ? 'view=gl&' : ''}replay=${g.code}#playground`, '_blank', 'noopener');
+    });
   }
   render(); refreshServer();
 }

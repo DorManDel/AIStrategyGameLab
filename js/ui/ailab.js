@@ -8,9 +8,7 @@ import { advantageInputs, computeReward, potential, baselineOptions } from '../a
 import { makeSyntheticNetwork, forward, maskedArgmax, paramCount, LAYERS } from '../ai/dqn.js';
 import { POLICIES } from '../policies/scripted.js';
 import { $, $$, icon, esc, fitCanvas, fmt, COLORS } from './dom.js';
-import { getModel } from '../ai/model-store.js';
-import { initTrainPanel } from './trainpanel.js';
-import { initAutoplay } from './autoplay.js';
+import { getModel, loadStoredModel } from '../ai/model-store.js';
 
 const GROUP_COLOR = { gold: COLORS.gold, blue: COLORS.p[0], red: COLORS.p[1], purple: COLORS.purple, green: COLORS.green, gray: '#9aa3b8' };
 
@@ -221,8 +219,8 @@ export function initAILab(root, app) {
   app.bus.on('decision', () => { if (app.view === 'ai') render(); });
   app.bus.on('match', () => { if (app.view === 'ai') render(); });
   new ResizeObserver(() => { if (A.acts) drawNet(); }).observe($('#ai-net', root));
-  initTrainPanel($('#ai-train', root), app, () => { A.src = getModel() ? 'trained' : 'synthetic'; render(); });
-  initAutoplay($('#ai-autoplay', root));
+  loadStoredModel();
+  app.bus.on('model', () => { A.src = getModel() ? 'trained' : 'synthetic'; render(); });
   return { onShow: render };
 }
 
@@ -239,8 +237,10 @@ function template() {
       <div class="row"><span class="chip-src">SRS 4.5.1–4.5.4</span><span class="chip-src">FR-RL-01..17</span><span class="chip-src">FR-AI-02, FR-AI-07</span><span class="chip-src">DR-01..04</span></div>
     </div>
 
-    <div id="ai-train"></div>
-    <div id="ai-autoplay"></div>
+    <div class="glass card row" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <span class="small">Training a model, Autoplay and the nightly results are in the <b>Training</b> tab.</span>
+      <a class="btn small" href="#train">${icon('cpu')}Open the Training center</a>
+    </div>
 
     <div class="glass card">
       <div class="card-head"><h2>${icon('arrow')} Agent–environment loop</h2>

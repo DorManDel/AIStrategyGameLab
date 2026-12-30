@@ -14,6 +14,7 @@ import { T } from '../core/map.js';
 import { astar, distanceField, neighbours, manhattan } from '../pathfinding/astar.js';
 import { applyStrategicAction } from '../ai/actions.js';
 import { sharing, setSharing, shareGame } from '../core/collect.js';
+import { sfx, soundOn, setSound, wakeSound } from './sound.js';
 import { newRecord, recordAI, recordHuman, finishRecord, replayer, encodeRecord, decodeRecord } from '../core/replay.js';
 import { POLICIES } from '../policies/scripted.js';
 import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
@@ -81,7 +82,24 @@ export function initPlayground(root, app) {
     const born = new Set(s.entities.filter(e => !snap.ents.has(e.id)).map(e => e.id));
     ui.anim = { paths, dead, born, t0: performance.now(), dur: app.settings.spectator ? Math.min(380, speedDelay()) : 700 };
     ui.shots = s.lastCombat.slice(); ui.shotT = performance.now();
+    if (ui.shots.length) sfx('hit');
+    if (dead.length) setTimeout(() => sfx('death'), 250);
+    if (born.size) sfx([...born].some(id => { const e = entityById(s, id); return e && !isUnit(e); }) ? 'build' : 'train');
+    if (s.mapChanges.length > snap.mapChanges) sfx('map');
     if (s.mapChanges.length > snap.mapChanges) { ui.flash = s.mapChanges[s.mapChanges.length - 1].toggled; ui.flashT = performance.now(); }
+    // orders of your units that ended in this phase, and why (an order lasts over many phases until it is done)
+    const me = humanSide();
+    if (me >= 0) for (const prev of snap.ents.values()) {
+      if (prev.owner !== me || !isUnit(prev) || !prev.order) continue;
+      const e = entityById(s, prev.id); if (!e || e.order) continue;
+      const o = prev.order, name = `${KIND_NAME[e.kind]} #${e.id}`;
+      const why = o.type === 'move' && e.cell === o.dest ? ['ok', 'reached its destination']
+        : o.type === 'attack' && !entityById(s, o.targetId) ? ['ok', 'destroyed its target']
+        : o.type === 'harvest' && !(s.map.gold[o.node] > 0) ? ['warn', 'its Gold node is empty — send it to another one']
+        : o.type === 'build' ? ['ok', 'placed the building']
+        : ['warn', 'has no route to its goal any more (blocked) — it is idle and needs a new order'];
+      (ui.orderEnds ??= []).push({ kind: why[0], text: `${name} ${why[1]}.`, turn: s.turn });
+    }
     ui.sel = ui.sel.filter(id => entityById(s, id));
     animate();
     refresh();
@@ -89,6 +107,7 @@ export function initPlayground(root, app) {
       ui.running = false;
       if (ui.rec && !ui.replay && !ui.rec.end) { finishRecord(ui.rec, s); saveRecent(ui.rec); }
       app.bus.emit('result', s.result);
+      sfx(humanSide() >= 0 && s.result.winner !== humanSide() ? 'lose' : 'win');
     }
     renderReplay();
   }
@@ -97,9 +116,9 @@ export function initPlayground(root, app) {
     const s = app.match;
     if (!s || s.result || ui.aiBusy || ui.replay || s.players[s.active].controller !== 'human') return;
     const snap = snapshot();
-    ui.recapFrom = s.events.length;
+    ui.recapFrom = s.events.length; ui.orderEnds = [];
     if (ui.rec) recordHuman(ui.rec, s.active, ui.phaseCmds.map(x => x.cmd));
-    endPhase(s);
+    sfx('phase'); endPhase(s);
     Object.assign(ui, { notice: null, mode: 'auto', phaseCmds: [], sel: [], touchPreview: -1 });
     afterPhase(snap);
     if (!s.result && s.players[s.active].controller === 'ai') scheduleAI(900);
@@ -189,6 +208,7 @@ export function initPlayground(root, app) {
     const before = cloneState(s);
     const res = issueCommand(s, s.active, cmd);
     if (res.ok) ui.phaseCmds.push({ cmd, text: shortText(s, cmd), before });
+    sfx(res.ok ? 'order' : 'click');
     if (!quiet) ui.notice = res.ok ? { ok: true, text: res.text } : { ok: false, reason: res.reason, text: res.detail };
     ui.touchPreview = -1;
     if (res.ok && cmd.type !== 'train') { ui.mode = 'auto'; ui.sel = []; ui.multi = false; }
@@ -429,7 +449,7 @@ export function initPlayground(root, app) {
         x = x0 + (x1 - x0) * r; y = y0 + (y1 - y0) * r; mv = [x1 - x0, y1 - y0];
       }
       const status = isUnit(e) && (e.owner === humanSide() || app.settings.spectator) && !(A && t < 1 && path) ? unitStatus(s, e) : null;
-      if (iso) { items.push({ e, x, y, alpha: A && t < 1 && A.born.has(e.id) ? t : null, selected: ui.sel.includes(e.id), status: status || (isUnit(e) && e.order ? unitStatus(s, e) : null), moving: !!path, mv }); continue; }
+      if (iso) { items.push({ e, x, y, alpha: A && t < 1 && A.born.has(e.id) ? t : null, selected: ui.sel.includes(e.id), status: status || (isUnit(e) && e.order ? unitStatus(s, e) : null), moving: !!path, mv, route: gl && ui.showRoutes && isUnit(e) && e.route.length && (app.settings.spectator || ui.replay || e.owner === 0 || ui.sel.includes(e.id)) ? [e.cell, ...e.route] : null, replanned: !!e.replanned }); continue; }
       ctx.save();
       if (A && t < 1 && A.born.has(e.id)) ctx.globalAlpha = t;
       drawEntity(ctx, cs, e, x, y, { selected: ui.sel.includes(e.id) });
@@ -641,7 +661,7 @@ export function initPlayground(root, app) {
     const list = recent();
     if (list.length) {
       html += `<p class="tiny dim" style="margin:4px 0 0">Finished games on this device (kept in the browser${sharing() ? '; sharing is on, so finished games also go to the project' : ', nothing is sent anywhere'}):</p>
-        ${list.slice(0, 8).map((x, i) => `<div class="row" style="justify-content:space-between;gap:6px"><span class="tiny">${esc(who(x))} · ${esc(res(x.end))} · ${esc((x.at || '').slice(0, 16).replace('T', ' '))}</span><button class="btn small" data-rp-watch="${i}">Watch</button></div>`).join('')}
+        <div class="scroll-box stack" style="gap:3px;max-height:200px">${list.map((x, i) => `<div class="row" style="justify-content:space-between;gap:6px"><span class="tiny">${esc(who(x))} · ${esc(res(x.end))} · ${esc((x.at || '').slice(0, 16).replace('T', ' '))}</span><button class="btn small" data-rp-watch="${i}">Watch</button></div>`).join('')}</div>
         <div class="row" style="gap:6px"><button class="btn small" data-rp="export" data-tip="All finished games as one file, one replay per line (JSON Lines): the log for learning from played games">Export ${list.length} game log(s)</button>
         <button class="btn small" data-rp="clear">Clear</button></div>`;
     }
@@ -701,6 +721,7 @@ export function initPlayground(root, app) {
       </div>
       ${chip(1)}
       <div class="hud-btns">
+        <button class="btn icon" id="pg-sound" data-tip="Sound and ambience (off by default)">${soundOn() ? '🔊' : '🔇'}</button>
         <button class="btn icon" id="pg-help" data-tip="How to play">${icon('info')}</button>
         <button class="btn icon" id="pg-setup-btn" data-tip="Match setup: seed, opponent, spectator mode">${icon('grid')}</button>
       </div>`;
@@ -842,6 +863,7 @@ export function initPlayground(root, app) {
     el.innerHTML = `<div class="card-head"><h2>${icon('clock')} Since your last phase</h2><span class="tiny dim">turn ${r.turn}</span></div>
       ${r.action ? `<div class="small" style="margin-bottom:6px"><span class="badge red">${esc(r.policy)}</span> chose <span class="mono">${r.action}</span></div>` : ''}
       ${r.lost ? `<div class="notice err" style="margin-bottom:6px">${icon('alert')}<span>You lost ${r.lost} unit(s) or building(s).</span></div>` : ''}
+      ${(ui.orderEnds || []).length ? `<div class="small recap" style="margin-bottom:6px"><b>Orders finished</b>${ui.orderEnds.slice(-6).map(o => `<div class="ri ${o.kind === 'warn' ? 'warn' : 'p0'}">${icon(o.kind === 'warn' ? 'alert' : 'check')}<span>${esc(o.text)}</span></div>`).join('')}</div>` : ''}
       <div class="recap">${items.length ? items.map(e => `<div class="ri ${e.player === 0 ? 'p0' : e.player === 1 ? 'p1' : ''}">${icon(ic[e.type] || 'info')}<span>${esc(e.text)}</span></div>`).join('') : '<p class="small dim" style="margin:0">Nothing special happened: units kept walking and harvesting.</p>'}</div>`;
   }
 
@@ -972,6 +994,7 @@ export function initPlayground(root, app) {
     if (act === 'multi') { ui.multi = !ui.multi; refresh(); }
     if (act === 'restart') newMatch();
     if (act === 'dismiss') $('#pg-overlay', root).classList.remove('show');
+    if (b.id === 'pg-sound') { setSound(!soundOn()); b.textContent = soundOn() ? '🔊' : '🔇'; return; }
     if (b.id === 'pg-help') showTutorial(0);
     if (b.id === 'pg-setup-btn') { syncSetup(); $('#pg-setup', root).showModal(); }
     if (b.id === 'pg-setup-close') $('#pg-setup', root).close();
@@ -1032,6 +1055,7 @@ export function initPlayground(root, app) {
     else if (GL() && k === 'o') camera('pov');
   });
 
+  root.addEventListener('pointerdown', wakeSound, { once: true });             // audio may start only after a gesture
   new ResizeObserver(() => draw()).observe($('.board-frame', root));
   if (cam3()) syncView3d();                                         // ?view=3d or ?view=gl
   newMatch();

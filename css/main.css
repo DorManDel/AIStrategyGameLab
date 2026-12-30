@@ -609,3 +609,7 @@ dialog.sheet::backdrop { background: rgba(4,5,10,.6); backdrop-filter: blur(4px)
 .cam-ctl .btn { min-width: 34px; justify-content: center; background: rgba(10,11,18,0.75); }
 .cam-ctl[hidden] { display: none; }
 .cam-ctl [hidden] { display: none; }
+.scroll-box { max-height: 300px; overflow: auto; scrollbar-width: thin; border-radius: 8px; }
+.seg .btn.active { background: var(--purple-bg); color: var(--purple); border-color: currentColor; }
+tr.win td { background: rgba(52,211,153,.06); }
+.recap .ri.warn { color: var(--gold); }

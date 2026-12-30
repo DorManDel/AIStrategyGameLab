@@ -325,11 +325,37 @@ export async function createGLView(frame, { tick } = {}) {
           r.visible = true; r.position.set(wx, 0.015, wz); r.scale.setScalar(1 + Math.sin(f.now / 250) * 0.05); selN++;
         }
         u.lastSeen = f.now;
+        // the rest of its route, dashed, with a marker on the goal (an order lasts until it is done)
+        u.routeSeen = !!it.route;
+        if (it.route) {
+          const key = it.route.join(',') + (it.replanned ? 'r' : '');
+          if (!u.route) {
+            u.route = new THREE.Group();
+            u.route.add(new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: TEAM[e.owner], dashSize: 0.12, gapSize: 0.1, transparent: true, opacity: 0.9 })));
+            u.route.add(new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: TEAM[e.owner], size: 0.17, sizeAttenuation: true })));
+            const pin = new THREE.Mesh(G.cone7, M.teamGlow[e.owner]); pin.scale.set(0.08, 0.2, 0.08); pin.rotation.x = Math.PI; u.route.add(pin);
+            scene.add(u.route);
+          }
+          if (u.routeKey !== key) {
+            u.routeKey = key;
+            const pts = it.route.map(c => { const [x, z] = world(c % W, Math.floor(c / W)); return new THREE.Vector3(x, 0.04, z); });
+            pts[0].set(wx, 0.04, wz);
+            const line = u.route.children[0]; line.geometry.dispose(); line.geometry = new THREE.BufferGeometry().setFromPoints(pts); line.computeLineDistances();
+            line.material.color.setHex(it.replanned ? 0x34d399 : TEAM[e.owner]);
+            u.route.children[1].geometry.dispose(); u.route.children[1].geometry = new THREE.BufferGeometry().setFromPoints(pts.slice(1).map(p => p.clone().setY(0.06)));
+            u.route.children[1].material.color.setHex(it.replanned ? 0x34d399 : TEAM[e.owner]);
+            u.route.children[2].position.copy(pts.at(-1)).setY(0.3);
+          }
+          u.route.children[0].geometry.attributes.position.setXYZ(0, wx, 0.04, wz); u.route.children[0].geometry.attributes.position.needsUpdate = true;
+          u.route.children[2].position.y = 0.28 + Math.sin(f.now / 300) * 0.04;
+          u.route.visible = true;
+        }
       }
     }
     for (let i = selN; i < selRings.length; i++) selRings[i].visible = false;
     for (const [id, g] of structures) if (!seenS.has(id)) { scene.remove(g); structures.delete(id); }
-    for (const [id, u] of units) if (!seenU.has(id)) { scene.remove(u.root); units.delete(id); if (cam.follow === id) { goal.mode = 'orbit'; goal.follow = null; } }
+    for (const [id, u] of units) if (!seenU.has(id) || !u.routeSeen) { if (u.route) u.route.visible = false; }
+    for (const [id, u] of units) if (!seenU.has(id)) { scene.remove(u.root); if (u.route) scene.remove(u.route); units.delete(id); if (cam.follow === id) { goal.mode = 'orbit'; goal.follow = null; } }
 
     // hover cell
     if (f.hover >= 0 && f.hover < W * H) { const [hx, hz] = world(f.hover % W, Math.floor(f.hover / W)); hoverTile.position.set(hx, 0.012, hz); hoverTile.visible = true; } else hoverTile.visible = false;
