@@ -34,6 +34,17 @@ Core logic and pathfinding run headless under Node 18+ (no packages needed):
 npm test        # or: node --test tests/*.test.js
 ```
 
+## Replays and game logs
+
+Every Playground match is recorded as its seed, settings and what each phase did (an AI phase: its strategic
+action 0-9; a human phase: the orders that stood at End Phase, after undo). The game is deterministic, so this
+rebuilds the match exactly. In the **Replays & game logs** card: watch from the start with a slider, step, play,
+jump; copy a link (`?replay=...`, about 500 characters for a full 200-turn match); download or open a `.asglr`
+file. Finished games stay in the browser (last 30; nothing is sent anywhere) and **Export game logs** saves them
+as JSON Lines, one record per game: the data for learning from played games. Format: `js/core/replay.js`
+(`asgl-replay-v1`, deflate-raw + base64url); tests in `tests/replay.test.js` check that a replay ends with the
+same state hash as the match.
+
 ## 2.5D view
 
 In the Playground, tick **2.5D view** (or open `?view=3d`, and `&turn=1..3` for another camera side): an isometric

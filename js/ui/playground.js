@@ -13,6 +13,7 @@ import {
 import { T } from '../core/map.js';
 import { astar, distanceField, neighbours, manhattan } from '../pathfinding/astar.js';
 import { applyStrategicAction } from '../ai/actions.js';
+import { newRecord, recordAI, recordHuman, finishRecord, replayer, encodeRecord, decodeRecord } from '../core/replay.js';
 import { POLICIES } from '../policies/scripted.js';
 import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
 import { GROUND_CELL, makeCamera, turnCamera, zoomCamera, stepCamera, setCamera, rotateCamera, clampZoom, toggleTopView, resetCamera, focusCamera, layout, unproject, cellAt, drawGround, drawStanding, drawCompass } from './iso.js';
@@ -52,10 +53,12 @@ export function initPlayground(root, app) {
     const cfg = makeConfig({ dynamicObstacles: { enabled: st.dynamic }, match: { turnLimit: st.turnLimit || 200 } });
     app.match = createMatch(cfg, st.seed, { controllers: st.spectator ? ['ai', 'ai'] : ['human', 'ai'] });
     app.policies = [st.spectator ? st.p1policy : null, st.opponent];
+    stopReplay();
+    ui.rec = newRecord({ seed: st.seed, dynamic: st.dynamic, turnLimit: st.turnLimit || 200, controllers: app.match.players.map(p => p.controller), names: app.policies.slice() });
     Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null, multi: false });
     app.bus.emit('match', app.match);
     if (st.spectator) { ui.running = true; scheduleAI(500); }
-    refresh();
+    refresh(); renderReplay();
   }
 
   function snapshot() {
@@ -81,14 +84,20 @@ export function initPlayground(root, app) {
     ui.sel = ui.sel.filter(id => entityById(s, id));
     animate();
     refresh();
-    if (s.result) { ui.running = false; app.bus.emit('result', s.result); }
+    if (s.result) {
+      ui.running = false;
+      if (ui.rec && !ui.replay && !ui.rec.end) { finishRecord(ui.rec, s); saveRecent(ui.rec); }
+      app.bus.emit('result', s.result);
+    }
+    renderReplay();
   }
 
   function humanEndPhase() {
     const s = app.match;
-    if (!s || s.result || ui.aiBusy || s.players[s.active].controller !== 'human') return;
+    if (!s || s.result || ui.aiBusy || ui.replay || s.players[s.active].controller !== 'human') return;
     const snap = snapshot();
     ui.recapFrom = s.events.length;
+    if (ui.rec) recordHuman(ui.rec, s.active, ui.phaseCmds.map(x => x.cmd));
     endPhase(s);
     Object.assign(ui, { notice: null, mode: 'auto', phaseCmds: [], sel: [], touchPreview: -1 });
     afterPhase(snap);
@@ -103,11 +112,12 @@ export function initPlayground(root, app) {
 
   function aiTurn() {
     const s = app.match;
-    if (!s || s.result || s.players[s.active].controller !== 'ai') { ui.aiBusy = false; refresh(); return; }
+    if (!s || s.result || ui.replay || s.players[s.active].controller !== 'ai') { ui.aiBusy = false; refresh(); return; }
     const p = s.active, policyId = app.policies[p];
     const snap = snapshot();
     const action = POLICIES[policyId].choose(s, p);
     const res = applyStrategicAction(s, action, 'deploy');
+    if (ui.rec) recordAI(ui.rec, p, action);
     ui.lastAI[p] = { action: res.action, executed: res.executed, mask: res.mask, turn: s.turn, policy: POLICIES[policyId].name };
     app.bus.emit('decision', { player: p, ...ui.lastAI[p] });
     endPhase(s);
@@ -137,7 +147,7 @@ export function initPlayground(root, app) {
     if (x < 0 || y < 0 || x >= s.map.width || y >= s.map.height) return -1;
     return y * s.map.width + x;
   }
-  const humanSide = () => (app.settings.spectator ? -1 : 0);
+  const humanSide = () => (app.settings.spectator || ui.replay ? -1 : 0);
   const canCommand = () => {
     const s = app.match;
     return s && !s.result && !ui.aiBusy && s.active === humanSide() && s.players[s.active].controller === 'human';
@@ -486,6 +496,119 @@ export function initPlayground(root, app) {
     return true;
   }
 
+
+  // ------------------------------------------------------------------ replays and game logs
+  const RECENT_KEY = 'asgl.replays.v1', RECENT_MAX = 30;
+  function recent() { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; } }
+  async function saveRecent(rec) {
+    try {
+      const code = await encodeRecord(rec);
+      const list = [{ code, names: rec.names, end: rec.end, at: rec.at, seed: rec.seed }, ...recent()].slice(0, RECENT_MAX);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+      renderReplay();
+    } catch { /* storage full or unavailable: the replay can still be copied */ }
+  }
+  function download(name, text, type = 'text/plain') {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function stopReplay() {
+    if (!ui.replay) return;
+    clearInterval(ui.replay.timer);
+    ui.replay = null;
+    const el = $('#pg-rp-body', root); if (el) el.dataset.for = '';
+  }
+  function enterReplay(rec) {
+    clearTimeout(ui.timer); ui.running = false; ui.aiBusy = false; stopReplay();
+    const r = replayer(rec);
+    ui.replay = { rec, r, k: 0, timer: 0 };
+    app.policies = (rec.names || []).slice(0, 2);
+    app.match = r.state(0);
+    Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null });
+    $('#pg-rp', root).open = true;
+    app.bus.emit('match', app.match);
+    refresh(); renderReplay();
+  }
+  function seek(k) {
+    const R = ui.replay; if (!R) return;
+    k = Math.max(0, Math.min(R.r.length, k));
+    if (k === R.k) return;
+    const step = k === R.k + 1, snap = snapshot();
+    try { app.match = R.r.state(k); } catch (e) { ui.notice = { ok: false, text: String(e.message) }; stopReplay(); refresh(); renderReplay(); return; }
+    R.k = k;
+    if (step) afterPhase(snap); else { ui.anim = null; refresh(); }
+    renderReplay();
+  }
+  function playReplay(on) {
+    const R = ui.replay; if (!R) return;
+    clearInterval(R.timer); R.timer = 0;
+    if (on) R.timer = setInterval(() => { if (!ui.replay || R.k >= R.r.length) { clearInterval(R.timer); R.timer = 0; renderReplay(); return; } seek(R.k + 1); }, Math.max(120, speedDelay()));
+    renderReplay();
+  }
+  async function replayLink(rec) {
+    const url = new URL(location.href); url.search = ''; url.searchParams.set('replay', await encodeRecord(rec)); url.hash = 'playground';
+    return url.toString();
+  }
+  function renderReplay() {
+    const el = $('#pg-rp-body', root); if (!el) return;
+    const R = ui.replay, rec = R ? R.rec : ui.rec;
+    const slider = $('#pg-rp-slider', el);
+    if (R && slider && el.dataset.for === R.rec.at) {                 // same replay open: update in place, so a drag is not cut off
+      if (document.activeElement !== slider) slider.value = R.k;
+      $('#pg-rp-play', el).textContent = R.timer ? '⏸ Pause' : '▶ Play';
+      $('#pg-rp-phase', el).textContent = `Phase ${R.k} / ${R.r.length}.`;
+      return;
+    }
+    el.dataset.for = R ? R.rec.at : '';
+    const who = r => (r.names || []).map((n, i) => n ? (POLICIES[n]?.name || n) : (r.ctl?.[i] === 'human' ? 'human' : 'AI')).join(' vs ');
+    const res = e => e ? (e.winner == null ? 'draw' : `P${e.winner + 1} wins`) + ` · turn ${e.turn}` : 'in progress';
+    let html = '';
+    if (R) {
+      html += `<p class="small" style="margin:0"><b>Replay</b> · ${esc(who(R.rec))} · seed ${R.rec.seed} · ${esc(res(R.rec.end))}</p>
+        <input type="range" id="pg-rp-slider" min="0" max="${R.r.length}" value="${R.k}" aria-label="Replay position" style="width:100%">
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button class="btn small" data-rp="start" data-tip="First phase">⏮</button><button class="btn small" data-rp="back" data-tip="One phase back">◀</button>
+          <button class="btn small" data-rp="play" id="pg-rp-play">${R.timer ? '⏸ Pause' : '▶ Play'}</button>
+          <button class="btn small" data-rp="fwd" data-tip="One phase forward">▶|</button><button class="btn small" data-rp="end" data-tip="Last phase">⏭</button>
+          <button class="btn small" data-rp="link" data-tip="Copy a link that opens this replay">Copy link</button>
+          <button class="btn small" data-rp="exit">Exit replay</button>
+        </div><p class="tiny dim" style="margin:0"><span id="pg-rp-phase">Phase ${R.k} / ${R.r.length}.</span> Each phase is one player's turn half; the game is rebuilt from the seed and the recorded actions.</p>`;
+    } else if (rec) {
+      html += `<p class="small" style="margin:0">This match is recorded: ${rec.ph.length} phases so far (${esc(who(rec))}, seed ${rec.seed}).</p>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button class="btn small" data-rp="watch-current" data-tip="Watch this match from the start">Watch from start</button>
+          <button class="btn small" data-rp="link" data-tip="Copy a link that opens this match as a replay">Copy link</button>
+          <button class="btn small" data-rp="download" data-tip="Save as a .asglr file">Download</button>
+          <label class="btn small" data-tip="Open a .asglr replay file">Open file<input type="file" id="pg-rp-file" accept=".asglr,.txt" hidden></label>
+        </div>`;
+    }
+    const list = recent();
+    if (list.length) {
+      html += `<p class="tiny dim" style="margin:4px 0 0">Finished games on this device (kept in the browser, nothing is sent anywhere):</p>
+        ${list.slice(0, 8).map((x, i) => `<div class="row" style="justify-content:space-between;gap:6px"><span class="tiny">${esc(who(x))} · ${esc(res(x.end))} · ${esc((x.at || '').slice(0, 16).replace('T', ' '))}</span><button class="btn small" data-rp-watch="${i}">Watch</button></div>`).join('')}
+        <div class="row" style="gap:6px"><button class="btn small" data-rp="export" data-tip="All finished games as one file, one replay per line (JSON Lines): the log for learning from played games">Export ${list.length} game log(s)</button>
+        <button class="btn small" data-rp="clear">Clear</button></div>`;
+    }
+    el.innerHTML = html;
+  }
+  async function onReplayClick(b) {
+    const R = ui.replay, a = b.dataset.rp;
+    if (b.dataset.rpWatch != null) { const x = recent()[+b.dataset.rpWatch]; if (x) enterReplay(await decodeRecord(x.code)); return; }
+    if (a === 'start') seek(0); else if (a === 'back') seek(R.k - 1); else if (a === 'fwd') seek(R.k + 1); else if (a === 'end') seek(R.r.length);
+    else if (a === 'play') playReplay(!R.timer);
+    else if (a === 'exit') { stopReplay(); newMatch(); }
+    else if (a === 'watch-current') enterReplay(JSON.parse(JSON.stringify(ui.rec)));
+    else if (a === 'link') {
+      const url = await replayLink(R ? R.rec : ui.rec);
+      try { await navigator.clipboard.writeText(url); b.textContent = 'Copied'; } catch { prompt('Replay link:', url); }
+    } else if (a === 'download') download(`replay-seed${ui.rec.seed}-${Date.now()}.asglr`, await encodeRecord(ui.rec));
+    else if (a === 'export') {
+      const lines = await Promise.all(recent().map(async x => JSON.stringify(await decodeRecord(x.code))));
+      download(`asgl-game-logs-${new Date().toISOString().slice(0, 10)}.jsonl`, lines.join('\n') + '\n', 'application/x-ndjson');
+    } else if (a === 'clear') { if (confirm('Delete the saved games on this device?')) { localStorage.removeItem(RECENT_KEY); renderReplay(); } }
+  }
+
   // ------------------------------------------------------------------ panels
   function refresh() {
     const s = app.match; if (!s) return;
@@ -531,6 +654,7 @@ export function initPlayground(root, app) {
   /** The single most useful next step for a human, given the state. */
   function coach(s) {
     const me = humanSide();
+    if (ui.replay) return { tone: 'info', text: `Replay: phase ${ui.replay.k} of ${ui.replay.r.length}, turn ${s.turn}. Use the Replay card to step, play or jump; nothing you do changes it.` };
     if (s.result) return { tone: 'ok', text: 'The match is over. Start a new one from the result card or the setup button.' };
     if (me < 0) return { tone: 'info', text: `Spectating: ${POLICIES[app.policies[0]].name} (blue) against ${POLICIES[app.policies[1]].name} (red). ${[0, 1].some(p => POLICIES[app.policies[p]]?.trained) ? 'Browser DQN is the network trained in this browser; the other side is a scripted policy.' : 'Both are scripted rule-based policies.'}`, spectator: true };
     if (s.active !== me || ui.aiBusy) return { tone: 'wait', text: `${POLICIES[app.policies[s.active]]?.name || 'The opponent'} is playing its phase…` };
@@ -770,6 +894,7 @@ export function initPlayground(root, app) {
 
   root.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.rp || b.dataset.rpWatch != null) { onReplayClick(b).catch(e => { ui.notice = { ok: false, text: 'Replay: ' + e.message }; refresh(); }); return; }
     if (b.id === 'pg-end') return humanEndPhase();
     if (b.dataset.undo != null) return undo(+b.dataset.undo);
     if (b.dataset.tut) {
@@ -800,7 +925,11 @@ export function initPlayground(root, app) {
     if (b.id === 'pg-step') { ui.running = false; clearTimeout(ui.timer); ui.aiBusy = false; aiTurn(); }
   });
   root.addEventListener('input', e => { if (e.target.id === 'pg-speed') app.settings.speed = +e.target.value; });
+  root.addEventListener('input', e => { if (e.target.id === 'pg-rp-slider') { playReplay(false); seek(+e.target.value); } });
   root.addEventListener('change', e => {
+    if (e.target.id === 'pg-rp-file' && e.target.files[0]) {
+      e.target.files[0].text().then(decodeRecord).then(enterReplay).catch(err => { ui.notice = { ok: false, text: 'Replay: ' + err.message }; refresh(); });
+    }
     if (e.target.id === 'pg-spectator') $('#pg-p1pol-wrap', root).style.display = e.target.checked ? '' : 'none';
     if (e.target.id === 'pg-routes') { ui.showRoutes = e.target.checked; draw(); }
     if (e.target.id === 'pg-3d') { app.settings.view3d = e.target.checked; syncView3d(); draw(); }
@@ -845,6 +974,8 @@ export function initPlayground(root, app) {
 
   new ResizeObserver(() => draw()).observe($('.board-frame', root));
   newMatch();
+  const replayParam = new URLSearchParams(location.search).get('replay');
+  if (replayParam) decodeRecord(replayParam).then(enterReplay).catch(e => { ui.notice = { ok: false, text: 'Replay link: ' + e.message }; refresh(); });
   let seen = false;
   try { seen = localStorage.getItem(TUTORIAL_KEY) === '1'; } catch { /* storage unavailable */ }
   if (!seen && !app.settings.spectator) showTutorial(0);
@@ -880,6 +1011,7 @@ function template() {
       <div class="glass card" id="pg-sel"></div>
       <div class="glass card" id="pg-recap"></div>
       <details class="glass log" id="pg-ai"></details>
+      <details class="glass log" id="pg-rp"><summary>${icon('play')} Replays &amp; game logs ${icon('chev', 'chev')}</summary><div class="log-list stack" id="pg-rp-body" style="gap:8px"></div></details>
       <details class="glass log" id="pg-log"><summary>${icon('book')} Event log <span class="badge" id="pg-log-count">0</span>${icon('chev', 'chev')}</summary><div class="log-list" id="pg-log-list"></div></details>
       <details class="glass log"><summary>${icon('eye')} Legend ${icon('chev', 'chev')}</summary>
         <div class="log-list legend-list">
