@@ -20,7 +20,8 @@ export const app = {
   view: null,
   match: null,
   policies: [null, 'turtle'],
-  settings: { seed: 7, opponent: 'random-valid', dynamic: true, spectator: false, p1policy: 'rush', speed: 2, turnLimit: 200 },
+  settings: { seed: 7, opponent: 'random-valid', dynamic: true, spectator: false, p1policy: 'rush', speed: 2, turnLimit: 200,
+    view3d: new URLSearchParams(location.search).get('view') === '3d' },
   bus,
   loaded: new Map(),
 };

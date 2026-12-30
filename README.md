@@ -34,6 +34,14 @@ Core logic and pathfinding run headless under Node 18+ (no packages needed):
 npm test        # or: node --test tests/*.test.js
 ```
 
+## 2.5D view
+
+In the Playground, tick **2.5D view** (or open `?view=3d`, and `&turn=1..3` for another camera side): an isometric
+board with raised rocks, gold crystals that shrink as the node empties, block structures and units on shadows.
+Q / E (or the buttons) turn the camera in 90-degree steps, + / - zoom; clicks still select cells. The art is drawn in
+code. The 2D board stays the reference view; the rules, routes and highlights are the same in both
+(`js/ui/iso.js`, tested in `tests/iso.test.js`).
+
 ## Long training runs (a window that keeps running)
 
 Two ways, both save the best model to `models/`, and the site lists every model there as a player
@@ -73,7 +81,7 @@ js/core/              game state, rules, map generation, seeded RNG, headless ru
 js/pathfinding/       A* and distance fields (M5)
 js/ai/                features (41), action mask + executor, reward, env (reset/step), MLP + Adam, DQN trainer, Web Worker, model store (M6)
 js/policies/          Random-Valid, Rush, Turtle
-js/ui/                views and canvas renderer
+js/ui/                views and canvas renderer (board.js 2D, iso.js 2.5D)
 tests/                node:test suites
 tools/                train.mjs (headless DQN), env-server.mjs (rules for Python)
 python/               Gymnasium env over the site's rules, SB3 DQN training, export, pytest

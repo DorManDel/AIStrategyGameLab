@@ -603,3 +603,8 @@ dialog.sheet::backdrop { background: rgba(4,5,10,.6); backdrop-filter: blur(4px)
   .hide-xs { display: inline-flex !important; }
 }
 .hud-name b { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* 2.5D view controls (playground) */
+.cam-ctl { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; z-index: 3; }
+.cam-ctl .btn { min-width: 34px; justify-content: center; background: rgba(10,11,18,0.75); }
+.cam-ctl[hidden] { display: none; }

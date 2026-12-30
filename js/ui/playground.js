@@ -15,6 +15,7 @@ import { astar, distanceField, neighbours, manhattan } from '../pathfinding/asta
 import { applyStrategicAction } from '../ai/actions.js';
 import { POLICIES } from '../policies/scripted.js';
 import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
+import { GROUND_CELL, makeCamera, turnCamera, zoomCamera, stepCamera, layout, cellAt, drawGround, drawStanding, drawCompass } from './iso.js';
 import { $, $$, icon, esc, fitCanvas, COLORS } from './dom.js';
 
 const KIND_ICON = { worker: 'worker', soldier: 'soldier', base: 'base', barracks: 'barracks', tower: 'tower' };
@@ -39,7 +40,7 @@ export function initPlayground(root, app) {
   const ui = {
     sel: [], mode: 'auto', hover: -1, touchPreview: -1, notice: null, multi: false,
     anim: null, shots: [], shotT: 0, flash: [], flashT: 0, sites: new Set(), aiBusy: false, timer: null,
-    running: false, lastAI: [null, null], showRoutes: true, pointerType: 'mouse',
+    running: false, lastAI: [null, null], showRoutes: true, pointerType: 'mouse', cam: makeCamera(Number(new URLSearchParams(location.search).get('turn')) || 0), layout: null, camT: 0,
     phaseCmds: [], recap: null, recapFrom: 0, tutStep: -1,
   };
   app.pg = ui;
@@ -130,6 +131,7 @@ export function initPlayground(root, app) {
   // ------------------------------------------------------------------ helpers
   function cellFromEvent(ev) {
     const s = app.match, r = canvas.getBoundingClientRect();
+    if (app.settings.view3d && ui.layout) return cellAt(ui.layout, ev.clientX - r.left, ev.clientY - r.top);
     const x = Math.floor((ev.clientX - r.left) / r.width * s.map.width);
     const y = Math.floor((ev.clientY - r.top) / r.height * s.map.height);
     if (x < 0 || y < 0 || x >= s.map.width || y >= s.map.height) return -1;
@@ -300,9 +302,11 @@ export function initPlayground(root, app) {
   function animate() {
     cancelAnimationFrame(raf);
     const loop = () => {
-      draw();
       const now = performance.now();
-      if ((ui.anim && now - ui.anim.t0 < ui.anim.dur) || now - ui.shotT < 700 || now - ui.flashT < 1600) raf = requestAnimationFrame(loop);
+      const turning = app.settings.view3d && stepCamera(ui.cam, Math.min(50, now - (ui.camT || now))); ui.camT = now;
+      draw();
+      if (turning || (ui.anim && now - ui.anim.t0 < ui.anim.dur) || now - ui.shotT < 700 || now - ui.flashT < 1600) raf = requestAnimationFrame(loop);
+      else ui.camT = 0;
     };
     raf = requestAnimationFrame(loop);
   }
@@ -311,8 +315,15 @@ export function initPlayground(root, app) {
 
   function draw() {
     const s = app.match; if (!s) return;
-    const { ctx, w } = fitCanvas(canvas);
-    const size = w, W = s.map.width, cs = size / W, now = performance.now();
+    const fit = fitCanvas(canvas), iso = !!app.settings.view3d, W = s.map.width, now = performance.now();
+    let ctx = fit.ctx, size = fit.w, cs = size / W, tag = null;
+    const items = [];
+    if (iso) {
+      // 2.5D: the flat layers go into an offscreen ground, laid flat afterwards (iso.js)
+      ground ??= document.createElement('canvas');
+      if (ground.width !== W * GROUND_CELL) ground.width = ground.height = W * GROUND_CELL;
+      ctx = ground.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); size = W * GROUND_CELL; cs = GROUND_CELL;
+    }
     drawTerrain(ctx, size, s.map, { goldPerNode: s.cfg.map.goldPerNode });
 
     if (ui.flash.length && now - ui.flashT < 1600) {
@@ -366,17 +377,21 @@ export function initPlayground(root, app) {
         outlineCell(ctx, cs, W, pv.cell, col, 2);
         const turns = Math.max(1, Math.ceil(pv.cost / pv.move)), verb = { move: 'Move', attack: 'Attack', gather: 'Harvest' }[pv.kind];
         const tap = ui.pointerType === 'touch' ? ' · tap again' : '';
-        drawTag(ctx, cs, W, pv.cell, (turns === 1 ? `${verb}: this turn` : `${verb}: ${turns} turns`) + tap, size);
+        const text = (turns === 1 ? `${verb}: this turn` : `${verb}: ${turns} turns`) + tap;
+        if (iso) tag = { cell: pv.cell, text }; else drawTag(ctx, cs, W, pv.cell, text, size);
       }
     } else if (ui.hover >= 0) outlineCell(ctx, cs, W, ui.hover, 'rgba(255,255,255,0.25)', 1.5);
 
     for (const w of s.entities) if (w.order?.type === 'build' && (w.owner === 0 || app.settings.spectator)) {
-      const [x, y] = s.map.xy(w.order.site);
-      drawEntity(ctx, cs, { kind: w.order.structure, owner: w.owner, hp: 1, maxHp: 1, building: true }, x, y);
+      const [x, y] = s.map.xy(w.order.site), ghost = { kind: w.order.structure, owner: w.owner, hp: 1, maxHp: 1, building: true };
+      if (iso) items.push({ e: ghost, x, y }); else drawEntity(ctx, cs, ghost, x, y);
     }
 
     const A = ui.anim, t = A ? Math.min(1, (now - A.t0) / A.dur) : 1, ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-    if (A && t < 1) for (const e of A.dead) { ctx.save(); ctx.globalAlpha = 1 - t; const [x, y] = s.map.xy(e.cell); drawEntity(ctx, cs, e, x, y); ctx.restore(); }
+    if (A && t < 1) for (const e of A.dead) {
+      const [x, y] = s.map.xy(e.cell);
+      if (iso) items.push({ e, x, y, alpha: 1 - t }); else { ctx.save(); ctx.globalAlpha = 1 - t; drawEntity(ctx, cs, e, x, y); ctx.restore(); }
+    }
     const sorted = s.entities.slice().sort((a, b) => (isStructure(b) ? 1 : 0) - (isStructure(a) ? 1 : 0));
     for (const e of sorted) {
       let [x, y] = s.map.xy(e.cell);
@@ -386,13 +401,27 @@ export function initPlayground(root, app) {
         const [x0, y0] = s.map.xy(path[k]), [x1, y1] = s.map.xy(path[k + 1]);
         x = x0 + (x1 - x0) * r; y = y0 + (y1 - y0) * r;
       }
+      const status = isUnit(e) && (e.owner === humanSide() || app.settings.spectator) && !(A && t < 1 && path) ? unitStatus(s, e) : null;
+      if (iso) { items.push({ e, x, y, alpha: A && t < 1 && A.born.has(e.id) ? t : null, selected: ui.sel.includes(e.id), status }); continue; }
       ctx.save();
       if (A && t < 1 && A.born.has(e.id)) ctx.globalAlpha = t;
       drawEntity(ctx, cs, e, x, y, { selected: ui.sel.includes(e.id) });
       ctx.restore();
-      if (isUnit(e) && (e.owner === humanSide() || app.settings.spectator) && !(A && t < 1 && path)) drawStatus(ctx, cs, x, y, unitStatus(s, e), now);
+      if (status) drawStatus(ctx, cs, x, y, status, now);
     }
     if (now - ui.shotT < 700) drawCombat(ctx, cs, W, ui.shots, 1 - (now - ui.shotT) / 700);
+    if (iso) {
+      const L = ui.layout = layout(ui.cam, fit.w, fit.h, W, s.map.height), dpr = canvas.width / fit.w;
+      drawGround(fit.ctx, L, ground, fit.w, fit.h, dpr);
+      drawStanding(fit.ctx, L, s.map, items, { goldPerNode: s.cfg.map.goldPerNode, t: now, tag });
+      drawCompass(fit.ctx, L, fit.w);
+    }
+  }
+  let ground = null;
+  function camera(action) {
+    if (action === 'left' || action === 'right') turnCamera(ui.cam, action === 'left' ? -1 : 1);
+    else zoomCamera(ui.cam, action === 'in' ? 1.15 : 1 / 1.15);
+    animate();
   }
 
   // ------------------------------------------------------------------ panels
@@ -646,6 +675,7 @@ export function initPlayground(root, app) {
   canvas.addEventListener('pointerleave', () => { if (ui.pointerType !== 'touch') { ui.hover = -1; canvas.dataset.tip = ''; draw(); } });
   canvas.addEventListener('pointerdown', ev => { ui.pointerType = ev.pointerType || 'mouse'; });
   canvas.addEventListener('click', onClick);
+  $('#pg-cam', root).addEventListener('click', ev => { const b = ev.target.closest('[data-cam]'); if (b) { ev.stopPropagation(); camera(b.dataset.cam); } });
   canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); ui.sel = []; ui.mode = 'auto'; refresh(); });
 
   function toggleMode(mode) { ui.mode = ui.mode === mode ? 'auto' : mode; ui.notice = null; refresh(); }
@@ -690,6 +720,7 @@ export function initPlayground(root, app) {
   root.addEventListener('change', e => {
     if (e.target.id === 'pg-spectator') $('#pg-p1pol-wrap', root).style.display = e.target.checked ? '' : 'none';
     if (e.target.id === 'pg-routes') { ui.showRoutes = e.target.checked; draw(); }
+    if (e.target.id === 'pg-3d') { app.settings.view3d = e.target.checked; $('#pg-cam', root).hidden = !e.target.checked; ui.layout = null; draw(); }
   });
 
   function syncSetup() {
@@ -698,7 +729,7 @@ export function initPlayground(root, app) {
     $('#pg-opp', root).innerHTML = opts; $('#pg-p1pol', root).innerHTML = opts;
     $('#pg-turns', root).value = String(st.turnLimit || 200);
     $('#pg-seed', root).value = st.seed; $('#pg-opp', root).value = st.opponent; $('#pg-dyn', root).checked = st.dynamic;
-    $('#pg-spectator', root).checked = st.spectator; $('#pg-p1pol', root).value = st.p1policy; $('#pg-routes', root).checked = ui.showRoutes;
+    $('#pg-spectator', root).checked = st.spectator; $('#pg-p1pol', root).value = st.p1policy; $('#pg-routes', root).checked = ui.showRoutes; $('#pg-3d', root).checked = !!st.view3d; $('#pg-cam', root).hidden = !st.view3d;
     $('#pg-p1pol-wrap', root).style.display = st.spectator ? '' : 'none';
   }
   function readSetup() {
@@ -722,6 +753,8 @@ export function initPlayground(root, app) {
     else if (k === 'w') $('[data-act="train-worker"]', root)?.click();
     else if (k === 's') $('[data-act="train-soldier"]', root)?.click();
     else if (k === 'i') selectGroup('idle');
+    else if (app.settings.view3d && (k === 'q' || k === 'e')) camera(k === 'q' ? 'left' : 'right');
+    else if (app.settings.view3d && (k === '+' || k === '=' || k === '-')) camera(k === '-' ? 'out' : 'in');
   });
 
   new ResizeObserver(() => draw()).observe($('.board-frame', root));
@@ -742,6 +775,12 @@ function template() {
       <div class="board-wrap">
         <div class="board-frame glass">
           <canvas id="pg-canvas" aria-label="Game board"></canvas>
+          <div class="cam-ctl" id="pg-cam" hidden>
+            <button class="btn small" data-cam="left" data-tip="Turn the camera left (Q)">⟲</button>
+            <button class="btn small" data-cam="right" data-tip="Turn the camera right (E)">⟳</button>
+            <button class="btn small" data-cam="in" data-tip="Zoom in (+)">+</button>
+            <button class="btn small" data-cam="out" data-tip="Zoom out (-)">−</button>
+          </div>
           <div class="phase-banner" id="pg-banner"></div>
           <div class="board-overlay" id="pg-overlay"></div>
         </div>
@@ -772,6 +811,7 @@ function template() {
         <div class="field"><label for="pg-turns">Match length</label><select class="input" id="pg-turns"><option value="200">200 turns (SRS)</option><option value="100">100 turns</option><option value="50">50 turns (quick)</option></select></div>
         <label class="toggle" data-tip="Every 5th turn up to 3 cells toggle between open and obstacle (FR-MP-03)"><input type="checkbox" id="pg-dyn" checked>Dynamic obstacles</label>
         <label class="toggle"><input type="checkbox" id="pg-routes" checked>Show unit routes</label>
+        <label class="toggle" data-tip="Isometric board with a turning camera. Q / E turn it, + / - zoom. The 2D board stays the reference view."><input type="checkbox" id="pg-3d">2.5D view</label>
         <label class="toggle" data-tip="Watch two scripted opponents play each other"><input type="checkbox" id="pg-spectator">Spectator mode</label>
         <div class="field" id="pg-p1pol-wrap" style="display:none"><label for="pg-p1pol">Player 1 policy</label><select class="input" id="pg-p1pol">${opts}</select></div>
         <button class="btn primary" id="pg-new">${icon('restart')}Start new match</button>
