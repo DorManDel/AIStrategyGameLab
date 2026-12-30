@@ -3,7 +3,7 @@
 // (policy ids or 'human'), the winner and the last turn, and a random id this browser made for itself.
 // No name, no account, no IP is stored. The nightly training job downloads the games and replays each one.
 
-export const COLLECTOR = 'https://asgl-collector.dordavidmandel.workers.dev';
+export const COLLECTOR = 'https://api.dormandel.com';
 const CONSENT = 'asgl.share.v1', CLIENT = 'asgl.client.v1';
 
 export function sharing() { try { return localStorage.getItem(CONSENT) === '1'; } catch { return false; } }

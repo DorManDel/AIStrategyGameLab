@@ -40,6 +40,30 @@ export async function createGLView(frame, { tick } = {}) {
   const robotBox = new THREE.Box3().setFromObject(gltf.scene), robotH = robotBox.max.y - robotBox.min.y;
   const clips = Object.fromEntries(gltf.animations.map(a => [a.name, a]));
 
+  // ---- KayKit models (CC0, Kay Lousberg): knights, peasants, castle, barracks, towers, trees, rocks, water plants.
+  // Any file that does not load falls back to the simple shapes below.
+  const KIT = new URL('../../assets/kaykit/', import.meta.url), loader = new GLTFLoader();
+  const kitGet = path => loader.loadAsync(new URL(path, KIT).href).catch(() => null);
+  const KIT_NAMES = ['building_castle_blue', 'building_castle_red', 'building_barracks_blue', 'building_barracks_red', 'building_tower_A_blue', 'building_tower_A_red',
+    'tent', 'crate_A_small', 'trees_A_medium', 'trees_B_medium', 'trees_A_small', 'tree_single_A', 'tree_single_B',
+    'rock_single_A', 'rock_single_B', 'rock_single_C', 'rock_single_D', 'rock_single_E', 'waterlily_A', 'waterplant_A', 'waterplant_B'];
+  const [kitScenes, knight, peasant] = await Promise.all([Promise.all(KIT_NAMES.map(n => kitGet(`medieval/${n}.gltf`))), kitGet('characters/Knight.glb'), kitGet('characters/Barbarian.glb')]);
+  const kit = {};
+  KIT_NAMES.forEach((n, i) => { if (kitScenes[i]) { const o = kitScenes[i].scene; o.traverse(m => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; } }); kit[n] = { obj: o, box: new THREE.Box3().setFromObject(o) }; } });
+  /** A copy of a kit model whose footprint is `foot` cells wide (or `height` tall), standing on y = 0. */
+  function kitPiece(name, { foot = 0.9, height = 0, rot = 0 } = {}) {
+    const k = kit[name]; if (!k) return null;
+    const size = k.box.getSize(new THREE.Vector3()), s = height ? height / size.y : foot / Math.max(size.x, size.z);
+    const g = new THREE.Group(), o = k.obj.clone(true);
+    o.position.set(-(k.box.min.x + size.x / 2) * s, -k.box.min.y * s, -(k.box.min.z + size.z / 2) * s); o.scale.setScalar(s);
+    g.add(o); g.rotation.y = rot; return g;
+  }
+  const chars = {};
+  for (const [kind, gl] of [['soldier', knight], ['worker', peasant]]) if (gl) {
+    const box = new THREE.Box3().setFromObject(gl.scene);
+    chars[kind] = { gl, h: box.max.y - box.min.y, clips: Object.fromEntries(gl.animations.map(a => [a.name, a])) };
+  }
+
   // ---- shared materials and shapes
   const M = {
     stone: new THREE.MeshStandardMaterial({ color: 0x9aa3b2, roughness: 0.9, flatShading: true }),
@@ -138,7 +162,17 @@ export async function createGLView(frame, { tick } = {}) {
       tiles.setColorAt(i, c);
       if (t === T.OBSTACLE && isWater[i]) {
         water.push([wx, wz]);
+        if (kit.waterlily_A && hash2(x, y, 6) < 0.45) { const n = ['waterlily_A', 'waterplant_A', 'waterplant_B'][Math.floor(hash2(x, y, 8) * 3)]; const pc = kitPiece(n, { foot: 0.45, rot: hash2(x, y, 9) * 6 }); if (pc) { pc.position.set(wx + (hash2(x, y, 11) - 0.5) * 0.4, -0.06, wz + (hash2(x, y, 12) - 0.5) * 0.4); terrain.add(pc); } }
+        continue;
         if (hash2(x, y, 5) < 0.5) for (let j = 0; j < 4; j++) reeds.push([wx + (hash2(x, y, 130 + j) - 0.5) * 0.8, wz + (hash2(x, y, 140 + j) - 0.5) * 0.8, 0.6 + hash2(x, y, 150 + j) * 0.6]);
+      } else if (t === T.OBSTACLE && kit.trees_A_medium && kit.rock_single_A) {
+        if (hash2(x, y, 2) < 0.5) {
+          const k = 1 + Math.floor(hash2(x, y, 3) * 2);
+          for (let j = 0; j < k; j++) { const pc = kitPiece('rock_single_' + 'ABCDE'[Math.floor(hash2(x, y, 40 + j) * 5)], { foot: 0.5 + hash2(x, y, 30 + j) * 0.3, rot: hash2(x, y, 45 + j) * 6 }); pc.position.set(wx + (hash2(x, y, 10 + j) - 0.5) * 0.35, 0, wz + (hash2(x, y, 20 + j) - 0.5) * 0.35); terrain.add(pc); }
+        } else {
+          const pc = kitPiece(['trees_A_medium', 'trees_B_medium', 'trees_A_small', 'tree_single_A', 'tree_single_B'][Math.floor(hash2(x, y, 4) * 5)], { foot: 0.95, rot: Math.floor(hash2(x, y, 13) * 6) * Math.PI / 3 });
+          pc.position.set(wx, 0, wz); terrain.add(pc);
+        }
       } else if (t === T.OBSTACLE) {
         if (hash2(x, y, 2) < 0.5) {
           const k = 2 + Math.floor(hash2(x, y, 3) * 2);
@@ -195,7 +229,19 @@ export async function createGLView(frame, { tick } = {}) {
 
   // ---- structures
   function makeStructure(e) {
-    const g = new THREE.Group(), team = M.team[e.owner];
+    const g = new THREE.Group(), team = M.team[e.owner], col = e.owner ? 'red' : 'blue';
+    const kitName = { base: `building_castle_${col}`, barracks: `building_barracks_${col}`, tower: `building_tower_A_${col}` }[e.kind];
+    if (e.building && kit.tent) {
+      const tent = kitPiece('tent', { foot: 0.55, rot: e.owner ? Math.PI : 0 }); tent.position.set(-0.15, 0, 0.1); g.add(tent);
+      const crate = kitPiece('crate_A_small', { foot: 0.22 }); if (crate) { crate.position.set(0.28, 0, -0.22); g.add(crate); }
+      for (const [x, z] of [[0.3, 0.3], [0.32, 0.05]]) g.add(part(G.cyl8, M.wood, 0.02, 0.55, 0.02, x, 0.27, z));
+      g.add(part(G.box, team, 0.16, 0.1, 0.02, 0.3, 0.5, 0.31));
+      g.userData.key = e.kind + ':b'; return g;
+    }
+    if (!e.building && kit[kitName]) {
+      const pc = kitPiece(kitName, { foot: { base: 1.05, barracks: 0.95, tower: 0.75 }[e.kind], rot: e.owner ? Math.PI : 0 });
+      g.add(pc); g.userData.key = e.kind; return g;
+    }
     if (e.building) {
       g.add(part(G.box, M.stoneDark, 0.7, 0.12, 0.7, 0, 0.06, 0));
       for (const [x, z] of [[-0.32, -0.32], [0.32, -0.32], [-0.32, 0.32], [0.32, 0.32]]) g.add(part(G.cyl8, M.wood, 0.025, 0.6, 0.025, x, 0.3, z));
@@ -244,6 +290,7 @@ export async function createGLView(frame, { tick } = {}) {
 
   // ---- units
   function makeUnit(e) {
+    if (chars[e.kind]) return makeKitUnit(e);
     const root = new THREE.Group(), body = cloneSkinned(gltf.scene);
     const size = e.kind === 'soldier' ? 0.86 : 0.7, k = size / robotH;
     body.scale.setScalar(k);
@@ -282,6 +329,30 @@ export async function createGLView(frame, { tick } = {}) {
     hpBg.scale.set(0.42, 0.05, 1); hpFg.scale.set(0.4, 0.035, 1); hpBg.position.y = hpFg.position.y = size + 0.16; hpFg.renderOrder = 2;
     root.add(hpBg, hpFg);
     return { root, body, mixer, act, cur: null, props, hpBg, hpFg, size, yaw: e.owner === 0 ? 0 : Math.PI, dead: false };
+  }
+  // knights (Soldiers) and peasants (Workers): KayKit characters with their own weapons and animations
+  const TINT = [0xdce6ff, 0xffdcd6];
+  function makeKitUnit(e) {
+    const C = chars[e.kind], root = new THREE.Group(), body = cloneSkinned(C.gl.scene);
+    const size = e.kind === 'soldier' ? 0.82 : 0.72;
+    body.scale.setScalar(size / C.h);
+    body.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.frustumCulled = false;
+      const m = o.material.clone(); m.color.setHex(TINT[e.owner]); o.material = m;
+    });
+    root.add(body);
+    const ringM = new THREE.MeshBasicMaterial({ color: TEAM[e.owner], transparent: true, opacity: 0.85 });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.26, 24).rotateX(-Math.PI / 2), ringM); ring.position.y = 0.012; root.add(ring);
+    const mixer = new THREE.AnimationMixer(body), act = {};
+    const map = { Idle: 'Idle', Walking: 'Walking_A', Punch: e.kind === 'worker' ? '1H_Melee_Attack_Chop' : '1H_Melee_Attack_Slice_Diagonal', Death: 'Death_A' };
+    for (const [k, n] of Object.entries(map)) if (C.clips[n]) act[k] = mixer.clipAction(C.clips[n]);
+    if (act.Death) { act.Death.setLoop(THREE.LoopOnce, 1); act.Death.clampWhenFinished = true; }
+    if (act.Walking) act.Walking.timeScale = 1.3;
+    const hpBg = new THREE.Sprite(M.hpBg), hpFg = new THREE.Sprite(M.hpFg[0]);
+    hpBg.scale.set(0.42, 0.05, 1); hpFg.scale.set(0.4, 0.035, 1); hpBg.position.y = hpFg.position.y = size + 0.14; hpFg.renderOrder = 2;
+    root.add(hpBg, hpFg);
+    return { root, body, mixer, act, cur: null, props: [], hpBg, hpFg, size, yaw: e.owner === 0 ? 0 : Math.PI, dead: false };
   }
   function play(u, name) {
     if (u.cur === name || !u.act[name]) return;
