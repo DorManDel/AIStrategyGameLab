@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const walk = d => readdirSync(d).flatMap(n => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
-const hash = p => createHash('sha1').update(readFileSync(p)).digest('hex').slice(0, 10);
+// hash the text with LF line endings, as git stores and Pages serves it, so Windows (CRLF) and Linux agree
+const hash = p => createHash('sha1').update(readFileSync(p, 'utf8').replace(/\r\n/g, '\n')).digest('hex').slice(0, 10);
 const rel = p => './' + relative(ROOT, p).split('\\').join('/');
 
 export function stamped() {
