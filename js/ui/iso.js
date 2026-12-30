@@ -8,36 +8,65 @@ import { COLORS } from './dom.js';
 import { drawEntity, drawStatus, rr } from './board.js';
 
 export const GROUND_CELL = 40;          // pixels per cell of the offscreen ground
-const TILT = 0.58;                      // vertical squash of the ground plane
-const ZS = 0.78;                        // screen pixels per height unit, as a share of a cell
+const TILT = 0.58;                      // vertical squash of the ground plane in the normal view
+const ZS = 0.78;                        // screen pixels per height unit, as a share of a cell, in the normal view
 
-export function makeCamera(turns = 0) { const a = Math.PI / 4 + turns * Math.PI / 2; return { angle: a, target: a, zoom: 1 }; }
-export function turnCamera(cam, dir) { cam.target += dir * Math.PI / 2; }
-export function zoomCamera(cam, f) { cam.zoom = Math.max(0.7, Math.min(2.2, cam.zoom * f)); }
-/** Moves the camera angle toward its target; returns true while it is still turning. */
-export function stepCamera(cam, dt) {
-  const d = cam.target - cam.angle;
-  if (Math.abs(d) < 1e-3) { cam.angle = cam.target; return false; }
-  cam.angle += d * Math.min(1, dt / 90);
-  return true;
+/**
+ * Camera: the shown values (angle, tilt, zoom, centre u, v in cells) ease toward the target ones, so turning,
+ * zooming, panning and the top view animate. Free rotation and dragging set both at once.
+ */
+export function makeCamera(turns = 0) {
+  const a = Math.PI / 4 + turns * Math.PI / 2;
+  const v = { angle: a, tilt: TILT, zoom: 1, u: null, v: null };
+  return { ...v, target: { ...v } };
 }
+const QUARTER = Math.PI / 2;
+/** Turn by 90 degrees to the next diagonal view (after a free turn, it snaps to the nearest one first). */
+export function turnCamera(cam, dir) {
+  const k = Math.round((cam.target.angle - Math.PI / 4) / QUARTER);
+  const snapped = Math.PI / 4 + k * QUARTER;
+  cam.target.angle = Math.abs(snapped - cam.target.angle) > 1e-6 ? snapped : snapped + dir * QUARTER;
+}
+export function rotateCamera(cam, da) { cam.angle += da; cam.target.angle = cam.angle; }
+export const clampZoom = z => Math.max(0.6, Math.min(4, z));
+export function zoomCamera(cam, f) { cam.target.zoom = clampZoom(cam.target.zoom * f); }
+export function toggleTopView(cam) { cam.target.tilt = cam.target.tilt > 0.9 ? TILT : 1; return cam.target.tilt > 0.9; }
+export function resetCamera(cam, W, H) { Object.assign(cam.target, { angle: Math.PI / 4, tilt: TILT, zoom: 1, u: W / 2, v: H / 2 }); }
+/** Look at the cells (u, v) at the given zoom. */
+export function focusCamera(cam, u, v, zoom) { Object.assign(cam.target, { u, v, zoom: clampZoom(zoom) }); }
+
+/** Moves the shown values toward the targets; returns true while anything is still moving. */
+export function stepCamera(cam, dt, W = 16, H = W) {
+  if (cam.u == null) { cam.u = cam.target.u ?? W / 2; cam.v = cam.target.v ?? H / 2; }
+  if (cam.target.u == null) { cam.target.u = cam.u; cam.target.v = cam.v; }
+  const f = Math.min(1, dt / 90);
+  let moving = false;
+  for (const key of ['angle', 'tilt', 'zoom', 'u', 'v']) {
+    const d = cam.target[key] - cam[key], eps = key === 'u' || key === 'v' ? 1e-3 : 1e-4;
+    if (Math.abs(d) < eps) cam[key] = cam.target[key]; else { cam[key] += d * f; moving = true; }
+  }
+  return moving;
+}
+/** Set shown and target values at once (dragging, pinching). */
+export function setCamera(cam, values) { Object.assign(cam, values); Object.assign(cam.target, values); }
 
 /** The projection for one frame: cells (u, v) and height z to screen pixels. */
 export function layout(cam, w, h, W, H) {
-  const c = Math.cos(cam.angle), s = Math.sin(cam.angle);
-  const k = Math.min(w * 0.96 / (W * Math.SQRT2), h * 0.9 / (H * Math.SQRT2 * TILT + 2)) * cam.zoom;
-  return { c, s, k, W, H, cx: w / 2, cy: h / 2 + k * 0.45 };
+  const c = Math.cos(cam.angle), s = Math.sin(cam.angle), tilt = cam.tilt ?? TILT;
+  const zs = ZS * (1 - tilt) / (1 - TILT);                       // heights flatten out in the top view
+  const k = Math.min(w * 0.96 / (W * Math.SQRT2), h * 0.9 / (H * Math.SQRT2 * tilt + 2 * zs / ZS)) * cam.zoom;
+  return { c, s, k, W, H, tilt, zs, u0: cam.u ?? W / 2, v0: cam.v ?? H / 2, cx: w / 2, cy: h / 2 + k * 0.45 * zs / ZS };
 }
 export function project(L, u, v, z = 0) {
-  const gx = u - L.W / 2, gy = v - L.H / 2;
+  const gx = u - L.u0, gy = v - L.v0;
   const rx = gx * L.c - gy * L.s, ry = gx * L.s + gy * L.c;
-  return [L.cx + rx * L.k, L.cy + ry * L.k * TILT - z * L.k * ZS];
+  return [L.cx + rx * L.k, L.cy + ry * L.k * L.tilt - z * L.k * L.zs];
 }
 /** Depth of a point: larger is nearer the viewer, so it is drawn later. */
-export const depth = (L, u, v) => (u - L.W / 2) * L.s + (v - L.H / 2) * L.c;
+export const depth = (L, u, v) => (u - L.u0) * L.s + (v - L.v0) * L.c;
 export function unproject(L, sx, sy) {
-  const rx = (sx - L.cx) / L.k, ry = (sy - L.cy) / (L.k * TILT);
-  return [rx * L.c + ry * L.s + L.W / 2, -rx * L.s + ry * L.c + L.H / 2];
+  const rx = (sx - L.cx) / L.k, ry = (sy - L.cy) / (L.k * L.tilt);
+  return [rx * L.c + ry * L.s + L.u0, -rx * L.s + ry * L.c + L.v0];
 }
 export function cellAt(L, sx, sy) {
   const [u, v] = unproject(L, sx, sy), x = Math.floor(u), y = Math.floor(v);
@@ -53,7 +82,7 @@ export function drawGround(ctx, L, ground, w, h, dpr) {
   const g = GROUND_CELL, f = L.k / g;
   const [ox, oy] = project(L, 0, 0);
   ctx.save();
-  ctx.setTransform(dpr * f * L.c, dpr * f * L.s * TILT, dpr * -f * L.s, dpr * f * L.c * TILT, dpr * ox, dpr * oy);
+  ctx.setTransform(dpr * f * L.c, dpr * f * L.s * L.tilt, dpr * -f * L.s, dpr * f * L.c * L.tilt, dpr * ox, dpr * oy);
   ctx.drawImage(ground, 0, 0);
   ctx.restore();
 }
@@ -79,7 +108,7 @@ export function prism(ctx, L, x0, y0, x1, y1, z0, z1, { top, side, edge = 'rgba(
 function shadow(ctx, L, u, v, r) {
   const [x, y] = project(L, u, v);
   ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.38)';
-  ctx.beginPath(); ctx.ellipse(x, y, r * L.k, r * L.k * TILT, 0, 0, 7); ctx.fill(); ctx.restore();
+  ctx.beginPath(); ctx.ellipse(x, y, r * L.k, r * L.k * L.tilt, 0, 0, 7); ctx.fill(); ctx.restore();
 }
 
 /** Rocks: a block per obstacle cell, a little lower at the edges so the field does not look like a wall. */
@@ -174,7 +203,7 @@ export function drawCompass(ctx, L, w) {
   const x = w - 30, y = 30, r = 16;
   ctx.save();
   ctx.fillStyle = 'rgba(10,11,18,0.7)'; ctx.beginPath(); ctx.arc(x, y, r + 6, 0, 7); ctx.fill();
-  const a = Math.atan2(-L.c * TILT, L.s);                       // screen direction of -v (the top edge)
+  const a = Math.atan2(-L.c * L.tilt, L.s);                       // screen direction of -v (the top edge)
   ctx.translate(x, y); ctx.rotate(a + Math.PI / 2);
   ctx.fillStyle = '#a78bfa'; ctx.beginPath(); ctx.moveTo(0, -r); ctx.lineTo(5, 0); ctx.lineTo(-5, 0); ctx.closePath(); ctx.fill();
   ctx.fillStyle = '#4b5164'; ctx.beginPath(); ctx.moveTo(0, r); ctx.lineTo(5, 0); ctx.lineTo(-5, 0); ctx.closePath(); ctx.fill();

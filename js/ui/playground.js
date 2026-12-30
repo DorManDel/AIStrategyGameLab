@@ -15,7 +15,7 @@ import { astar, distanceField, neighbours, manhattan } from '../pathfinding/asta
 import { applyStrategicAction } from '../ai/actions.js';
 import { POLICIES } from '../policies/scripted.js';
 import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
-import { GROUND_CELL, makeCamera, turnCamera, zoomCamera, stepCamera, layout, cellAt, drawGround, drawStanding, drawCompass } from './iso.js';
+import { GROUND_CELL, makeCamera, turnCamera, zoomCamera, stepCamera, setCamera, rotateCamera, clampZoom, toggleTopView, resetCamera, focusCamera, layout, unproject, cellAt, drawGround, drawStanding, drawCompass } from './iso.js';
 import { $, $$, icon, esc, fitCanvas, COLORS } from './dom.js';
 
 const KIND_ICON = { worker: 'worker', soldier: 'soldier', base: 'base', barracks: 'barracks', tower: 'tower' };
@@ -303,7 +303,7 @@ export function initPlayground(root, app) {
     cancelAnimationFrame(raf);
     const loop = () => {
       const now = performance.now();
-      const turning = app.settings.view3d && stepCamera(ui.cam, Math.min(50, now - (ui.camT || now))); ui.camT = now;
+      const turning = app.settings.view3d && app.match && stepCamera(ui.cam, Math.min(50, now - (ui.camT || now)), app.match.map.width, app.match.map.height); ui.camT = now;
       draw();
       if (turning || (ui.anim && now - ui.anim.t0 < ui.anim.dur) || now - ui.shotT < 700 || now - ui.flashT < 1600) raf = requestAnimationFrame(loop);
       else ui.camT = 0;
@@ -418,10 +418,72 @@ export function initPlayground(root, app) {
     }
   }
   let ground = null;
+  function syncView3d() {
+    const on = !!app.settings.view3d;
+    $('#pg-cam', root).hidden = !on;
+    canvas.style.touchAction = on ? 'none' : '';                    // the page must not scroll while panning the board
+    canvas.style.cursor = on ? 'grab' : '';
+    ui.layout = null;
+  }
   function camera(action) {
+    const s = app.match; if (!s) return;
+    const W = s.map.width, H = s.map.height;
+    stepCamera(ui.cam, 0, W, H);                                   // fills in the centre the first time
     if (action === 'left' || action === 'right') turnCamera(ui.cam, action === 'left' ? -1 : 1);
-    else zoomCamera(ui.cam, action === 'in' ? 1.15 : 1 / 1.15);
+    else if (action === 'in' || action === 'out') zoomCamera(ui.cam, action === 'in' ? 1.25 : 1 / 1.25);
+    else if (action === 'top') { const on = toggleTopView(ui.cam); $('[data-cam="top"]', root)?.classList.toggle('active', on); }
+    else if (action === 'home') { resetCamera(ui.cam, W, H); $('[data-cam="top"]', root)?.classList.remove('active'); }
+    else if (action === 'focus') {
+      // the selected units, else your own Base
+      const pick = selUnits().length ? selUnits() : [baseOf(s, Math.max(0, humanSide()))].filter(Boolean);
+      if (!pick.length) return;
+      const xy = pick.map(e => s.map.xy(e.cell));
+      const u = xy.reduce((a, p) => a + p[0], 0) / xy.length + 0.5, v = xy.reduce((a, p) => a + p[1], 0) / xy.length + 0.5;
+      const spread = Math.max(1, ...xy.map(p => Math.hypot(p[0] + 0.5 - u, p[1] + 0.5 - v)));
+      focusCamera(ui.cam, u, v, Math.min(3, Math.max(1.6, W / (spread * 4))));
+    }
     animate();
+  }
+  /** Zoom by f keeping the cell under the screen point (sx, sy) where it is. */
+  function zoomAt(sx, sy, f) {
+    const s = app.match, r = canvas.getBoundingClientRect(), W = s.map.width, H = s.map.height;
+    stepCamera(ui.cam, 0, W, H);
+    const [u1, v1] = unproject(layout(ui.cam, r.width, r.height, W, H), sx, sy);
+    const zoom = clampZoom(ui.cam.zoom * f);
+    const [u2, v2] = unproject(layout({ ...ui.cam, zoom }, r.width, r.height, W, H), sx, sy);
+    setCamera(ui.cam, { zoom, u: ui.cam.u + u1 - u2, v: ui.cam.v + v1 - v2 });
+  }
+  // gestures on the 2.5D board: drag pans, Shift+drag turns freely, wheel or pinch zooms at the pointer,
+  // two fingers also turn; a drag is not a click
+  const gest = { pts: new Map(), moved: false, travel: 0, eatClick: false };
+  const rel = ev => { const r = canvas.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+  function onGesture(ev) {
+    const s = app.match, prev = gest.pts.get(ev.pointerId); if (!s || !prev) return false;
+    const cur = rel(ev), r = canvas.getBoundingClientRect(), W = s.map.width, H = s.map.height;
+    gest.pts.set(ev.pointerId, cur);
+    if (gest.pts.size === 1) {
+      gest.travel += Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
+      if (gest.travel < 6) return true;
+      gest.moved = true;
+      if (ev.shiftKey || ev.buttons === 4) rotateCamera(ui.cam, (cur[0] - prev[0]) * 0.008);
+      else {
+        stepCamera(ui.cam, 0, W, H);
+        const L = layout(ui.cam, r.width, r.height, W, H);
+        const [ua, va] = unproject(L, ...prev), [ub, vb] = unproject(L, ...cur);
+        setCamera(ui.cam, { u: ui.cam.u + ua - ub, v: ui.cam.v + va - vb });
+      }
+    } else if (gest.pts.size === 2) {
+      const [a, b] = [...gest.pts.entries()];
+      const other = a[0] === ev.pointerId ? b[1] : a[1];
+      const d0 = Math.hypot(prev[0] - other[0], prev[1] - other[1]), d1 = Math.hypot(cur[0] - other[0], cur[1] - other[1]);
+      const a0 = Math.atan2(prev[1] - other[1], prev[0] - other[0]), a1 = Math.atan2(cur[1] - other[1], cur[0] - other[0]);
+      gest.moved = true;
+      if (d0 > 0) zoomAt((cur[0] + other[0]) / 2, (cur[1] + other[1]) / 2, d1 / d0);
+      let da = a1 - a0; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
+      rotateCamera(ui.cam, -da);
+    }
+    draw();
+    return true;
   }
 
   // ------------------------------------------------------------------ panels
@@ -668,12 +730,33 @@ export function initPlayground(root, app) {
   // ------------------------------------------------------------------ events
   canvas.addEventListener('pointermove', ev => {
     ui.pointerType = ev.pointerType || 'mouse';
+    if (app.settings.view3d && onGesture(ev) && gest.moved) return;
     if (ui.pointerType === 'touch') return;
     const c = cellFromEvent(ev);
     if (c !== ui.hover) { ui.hover = c; canvas.dataset.tip = app.match ? describeCell(app.match, c) : ''; draw(); }
   });
   canvas.addEventListener('pointerleave', () => { if (ui.pointerType !== 'touch') { ui.hover = -1; canvas.dataset.tip = ''; draw(); } });
-  canvas.addEventListener('pointerdown', ev => { ui.pointerType = ev.pointerType || 'mouse'; });
+  canvas.addEventListener('pointerdown', ev => {
+    ui.pointerType = ev.pointerType || 'mouse';
+    if (!app.settings.view3d) return;
+    if (gest.pts.size === 0) { gest.moved = false; gest.travel = 0; }
+    gest.pts.set(ev.pointerId, rel(ev));
+    try { canvas.setPointerCapture(ev.pointerId); } catch { /* not capturable */ }
+  });
+  const endGesture = ev => {
+    if (!gest.pts.delete(ev.pointerId)) return;
+    if (gest.moved) gest.eatClick = true;
+    if (gest.pts.size === 0) gest.travel = 0;
+  };
+  canvas.addEventListener('pointerup', endGesture);
+  canvas.addEventListener('pointercancel', endGesture);
+  canvas.addEventListener('wheel', ev => {
+    if (!app.settings.view3d || !app.match) return;
+    ev.preventDefault();
+    zoomAt(...rel(ev), Math.exp(-ev.deltaY * 0.0015));
+    draw();
+  }, { passive: false });
+  canvas.addEventListener('click', ev => { if (gest.eatClick) { gest.eatClick = false; ev.stopImmediatePropagation(); } }, true);
   canvas.addEventListener('click', onClick);
   $('#pg-cam', root).addEventListener('click', ev => { const b = ev.target.closest('[data-cam]'); if (b) { ev.stopPropagation(); camera(b.dataset.cam); } });
   canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); ui.sel = []; ui.mode = 'auto'; refresh(); });
@@ -720,7 +803,7 @@ export function initPlayground(root, app) {
   root.addEventListener('change', e => {
     if (e.target.id === 'pg-spectator') $('#pg-p1pol-wrap', root).style.display = e.target.checked ? '' : 'none';
     if (e.target.id === 'pg-routes') { ui.showRoutes = e.target.checked; draw(); }
-    if (e.target.id === 'pg-3d') { app.settings.view3d = e.target.checked; $('#pg-cam', root).hidden = !e.target.checked; ui.layout = null; draw(); }
+    if (e.target.id === 'pg-3d') { app.settings.view3d = e.target.checked; syncView3d(); draw(); }
   });
 
   function syncSetup() {
@@ -729,7 +812,7 @@ export function initPlayground(root, app) {
     $('#pg-opp', root).innerHTML = opts; $('#pg-p1pol', root).innerHTML = opts;
     $('#pg-turns', root).value = String(st.turnLimit || 200);
     $('#pg-seed', root).value = st.seed; $('#pg-opp', root).value = st.opponent; $('#pg-dyn', root).checked = st.dynamic;
-    $('#pg-spectator', root).checked = st.spectator; $('#pg-p1pol', root).value = st.p1policy; $('#pg-routes', root).checked = ui.showRoutes; $('#pg-3d', root).checked = !!st.view3d; $('#pg-cam', root).hidden = !st.view3d;
+    $('#pg-spectator', root).checked = st.spectator; $('#pg-p1pol', root).value = st.p1policy; $('#pg-routes', root).checked = ui.showRoutes; $('#pg-3d', root).checked = !!st.view3d; syncView3d();
     $('#pg-p1pol-wrap', root).style.display = st.spectator ? '' : 'none';
   }
   function readSetup() {
@@ -755,6 +838,9 @@ export function initPlayground(root, app) {
     else if (k === 'i') selectGroup('idle');
     else if (app.settings.view3d && (k === 'q' || k === 'e')) camera(k === 'q' ? 'left' : 'right');
     else if (app.settings.view3d && (k === '+' || k === '=' || k === '-')) camera(k === '-' ? 'out' : 'in');
+    else if (app.settings.view3d && k === 'f') camera('focus');
+    else if (app.settings.view3d && k === 'v') camera('top');
+    else if (app.settings.view3d && k === 'h') camera('home');
   });
 
   new ResizeObserver(() => draw()).observe($('.board-frame', root));
@@ -778,8 +864,11 @@ function template() {
           <div class="cam-ctl" id="pg-cam" hidden>
             <button class="btn small" data-cam="left" data-tip="Turn the camera left (Q)">⟲</button>
             <button class="btn small" data-cam="right" data-tip="Turn the camera right (E)">⟳</button>
-            <button class="btn small" data-cam="in" data-tip="Zoom in (+)">+</button>
+            <button class="btn small" data-cam="in" data-tip="Zoom in (+, mouse wheel or pinch)">+</button>
             <button class="btn small" data-cam="out" data-tip="Zoom out (-)">−</button>
+            <button class="btn small" data-cam="focus" data-tip="Zoom to the selected units, or to your Base (F)">◎</button>
+            <button class="btn small" data-cam="top" data-tip="View from straight above, and back (V)">⊤</button>
+            <button class="btn small" data-cam="home" data-tip="Reset the camera (H)">⌂</button>
           </div>
           <div class="phase-banner" id="pg-banner"></div>
           <div class="board-overlay" id="pg-overlay"></div>
@@ -811,7 +900,7 @@ function template() {
         <div class="field"><label for="pg-turns">Match length</label><select class="input" id="pg-turns"><option value="200">200 turns (SRS)</option><option value="100">100 turns</option><option value="50">50 turns (quick)</option></select></div>
         <label class="toggle" data-tip="Every 5th turn up to 3 cells toggle between open and obstacle (FR-MP-03)"><input type="checkbox" id="pg-dyn" checked>Dynamic obstacles</label>
         <label class="toggle"><input type="checkbox" id="pg-routes" checked>Show unit routes</label>
-        <label class="toggle" data-tip="Isometric board with a turning camera. Q / E turn it, + / - zoom. The 2D board stays the reference view."><input type="checkbox" id="pg-3d">2.5D view</label>
+        <label class="toggle" data-tip="Isometric board. Drag to move the view, Shift+drag (or two fingers) to turn it freely, wheel or pinch to zoom; Q / E turn by 90°, F focuses the selection, V looks from above, H resets. The 2D board stays the reference view."><input type="checkbox" id="pg-3d">2.5D view</label>
         <label class="toggle" data-tip="Watch two scripted opponents play each other"><input type="checkbox" id="pg-spectator">Spectator mode</label>
         <div class="field" id="pg-p1pol-wrap" style="display:none"><label for="pg-p1pol">Player 1 policy</label><select class="input" id="pg-p1pol">${opts}</select></div>
         <button class="btn primary" id="pg-new">${icon('restart')}Start new match</button>

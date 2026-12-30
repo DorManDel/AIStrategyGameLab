@@ -38,7 +38,9 @@ npm test        # or: node --test tests/*.test.js
 
 In the Playground, tick **2.5D view** (or open `?view=3d`, and `&turn=1..3` for another camera side): an isometric
 board with raised rocks, gold crystals that shrink as the node empties, block structures and units on shadows.
-Q / E (or the buttons) turn the camera in 90-degree steps, + / - zoom; clicks still select cells. The art is drawn in
+Drag moves the view; Shift+drag (or two fingers) turns it freely; the wheel or a pinch zooms at the pointer.
+Q / E (or the buttons) turn it to the next diagonal view, + / - zoom, F zooms to the selection (or your Base),
+V looks from straight above, H resets. A drag never counts as a click; clicks still select cells. The art is drawn in
 code. The 2D board stays the reference view; the rules, routes and highlights are the same in both
 (`js/ui/iso.js`, tested in `tests/iso.test.js`).
 
