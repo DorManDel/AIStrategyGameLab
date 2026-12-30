@@ -630,3 +630,14 @@ tr.win td { background: rgba(52,211,153,.06); }
 .sb-result[hidden] { display: none; }
 @media (max-width: 1000px) { .sb-grid { grid-template-columns: 1fr; } }
 #sb-table th, #sb-table td { padding: 5px 6px; white-space: nowrap; }
+
+/* Knockout league */
+.lg-bracket { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
+.lg-col { display: flex; flex-direction: column; justify-content: space-around; gap: 10px; min-width: 210px; }
+.lg-rt { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); }
+.lg-pair { border: 1px solid var(--border); border-radius: 10px; padding: 6px 8px; background: rgba(255,255,255,.02); }
+.lg-pair.live { border-color: var(--purple); box-shadow: 0 0 0 1px var(--purple) inset; }
+.lg-p { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 13px; }
+.lg-p.win { color: var(--good); font-weight: 600; } .lg-p.lose { opacity: .5; }
+.lg-games { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 11.5px; }
+.lg-g { display: inline-flex; gap: 4px; align-items: center; } .lg-g svg { width: 11px; height: 11px; }

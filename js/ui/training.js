@@ -5,6 +5,7 @@
 
 import { initTrainPanel } from './trainpanel.js';
 import { initAutoplay } from './autoplay.js';
+import { initLeague } from './league.js';
 import { collectorStats } from '../core/collect.js';
 import { $, icon, esc } from './dom.js';
 
@@ -22,15 +23,19 @@ export function initTraining(el, app) {
     <div class="row seg" role="tablist" style="gap:6px;margin-bottom:10px">
       <button class="btn small active" data-tr="browser" role="tab">${icon('flask')}Train in this browser</button>
       <button class="btn small" data-tr="auto" role="tab">${icon('play')}Autoplay &amp; collect</button>
+      <button class="btn small" data-tr="league" role="tab">${icon('flag')}Knockout league</button>
       <button class="btn small" data-tr="nightly" role="tab">${icon('clock')}Nightly training &amp; results</button>
     </div>
     <div data-pane="browser"><div id="tr-browser"></div></div>
     <div data-pane="auto" hidden><div id="tr-auto"></div></div>
+    <div data-pane="league" hidden><div id="tr-league"></div></div>
     <div data-pane="nightly" hidden><div class="glass card stack" id="tr-nightly"></div></div>
   </div>`;
 
   initTrainPanel($('#tr-browser', el), app, () => app.bus.emit('model'));
   initAutoplay($('#tr-auto', el));
+  const league = initLeague($('#tr-league', el));
+  app.bus.on('model', () => league.refreshPlayers());
 
   const show = id => {
     for (const b of el.querySelectorAll('[data-tr]')) b.classList.toggle('active', b.dataset.tr === id);
