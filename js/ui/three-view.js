@@ -62,6 +62,16 @@ export async function createGLView(frame, { tick } = {}) {
     hpBg: new THREE.SpriteMaterial({ color: 0x111827 }),
     hpFg: [new THREE.SpriteMaterial({ color: 0x34d399 }), new THREE.SpriteMaterial({ color: 0xfbbf24 }), new THREE.SpriteMaterial({ color: 0xf87171 })],
   };
+  const waterTime = { value: 0 };
+  M.water = new THREE.MeshStandardMaterial({ color: 0x2b86c9, roughness: 0.12, metalness: 0.15, transparent: true, opacity: 0.88, emissive: 0x0b3a66, emissiveIntensity: 0.35 });
+  M.water.onBeforeCompile = sh => {
+    sh.uniforms.uTime = waterTime;
+    sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec4 wp = instanceMatrix * vec4(position, 1.0);
+      transformed.y += sin(wp.x * 4.0 + uTime * 1.6) * 0.012 + cos(wp.z * 3.3 + uTime * 1.2) * 0.012;`);
+  };
+  M.shore = new THREE.MeshStandardMaterial({ color: 0xcdb98a, roughness: 1, flatShading: true });
+  M.reed = new THREE.MeshStandardMaterial({ color: 0x6b8e3a, roughness: 0.9 });
   const G = {
     box: new THREE.BoxGeometry(1, 1, 1),
     cyl8: new THREE.CylinderGeometry(1, 1, 1, 8),
@@ -102,15 +112,34 @@ export async function createGLView(frame, { tick } = {}) {
     const n = W * H, tiles = new THREE.InstancedMesh(G.box, M.tile, n);
     tiles.receiveShadow = true;
     const m4 = new THREE.Matrix4(), c = new THREE.Color(), q = new THREE.Quaternion(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3();
-    const rocks = [], trunks = [], cones = [], gold = [];
+    const rocks = [], trunks = [], cones = [], gold = [], water = [], reeds = [];
+    // obstacle clusters: about a third of them (2 cells or more) look like ponds and streams; the rules do not change
+    const isWater = new Uint8Array(W * H), seen = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) {
+      if (seen[i] || map.terrain[i] !== T.OBSTACLE) continue;
+      const cl = [i]; seen[i] = 1;
+      for (let k = 0; k < cl.length; k++) {
+        const c = cl[k], cx = c % W, cy = Math.floor(c / W);
+        for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]]) {
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const n = ny * W + nx; if (!seen[n] && map.terrain[n] === T.OBSTACLE) { seen[n] = 1; cl.push(n); }
+        }
+      }
+      const m = Math.min(...cl);
+      if (cl.length >= 2 && hash2(m % W, Math.floor(m / W), 7) < 0.38) for (const c of cl) isWater[c] = 1;
+    }
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x, t = map.terrain[i], [wx, wz] = world(x, y), r = hash2(x, y);
-      const h = 0.18 + r * 0.03;
-      m4.compose(p3.set(wx, -h / 2, wz), q.identity(), s3.set(0.985, h, 0.985)); tiles.setMatrixAt(i, m4);
-      if (t === T.RESOURCE) c.setHSL(0.11, 0.35, 0.3 + r * 0.05);
+      const h = isWater[i] ? 0.06 : 0.18 + r * 0.03, top = isWater[i] ? -0.12 : 0;
+      m4.compose(p3.set(wx, top - h / 2, wz), q.identity(), s3.set(0.985, h, 0.985)); tiles.setMatrixAt(i, m4);
+      if (isWater[i]) c.setHSL(0.13, 0.3, 0.42);
+      else if (t === T.RESOURCE) c.setHSL(0.11, 0.35, 0.3 + r * 0.05);
       else c.setHSL(0.28 + r * 0.04, 0.45, 0.27 + hash2(x, y, 1) * 0.07);
       tiles.setColorAt(i, c);
-      if (t === T.OBSTACLE) {
+      if (t === T.OBSTACLE && isWater[i]) {
+        water.push([wx, wz]);
+        if (hash2(x, y, 5) < 0.5) for (let j = 0; j < 4; j++) reeds.push([wx + (hash2(x, y, 130 + j) - 0.5) * 0.8, wz + (hash2(x, y, 140 + j) - 0.5) * 0.8, 0.6 + hash2(x, y, 150 + j) * 0.6]);
+      } else if (t === T.OBSTACLE) {
         if (hash2(x, y, 2) < 0.5) {
           const k = 2 + Math.floor(hash2(x, y, 3) * 2);
           for (let j = 0; j < k; j++) rocks.push([wx + (hash2(x, y, 10 + j) - 0.5) * 0.45, wz + (hash2(x, y, 20 + j) - 0.5) * 0.45, 0.2 + hash2(x, y, 30 + j) * 0.18, hash2(x, y, 40 + j)]);
@@ -139,6 +168,9 @@ export async function createGLView(frame, { tick } = {}) {
     inst(G.cyl8, M.woodDark, trunks, ([x, z, s], m) => m.compose(p3.set(x, 0.12 * s, z), q.identity(), s3.set(0.05 * s, 0.24 * s, 0.05 * s)));
     inst(G.cone7, M.leaf, cones, ([x, z, s], m) => m.compose(p3.set(x, 0.42 * s, z), q.identity(), s3.set(0.24 * s, 0.42 * s, 0.24 * s)));
     inst(G.cone7, M.leaf2, cones, ([x, z, s], m) => m.compose(p3.set(x, 0.66 * s, z), q.identity(), s3.set(0.17 * s, 0.32 * s, 0.17 * s)));
+    const wm = inst(new THREE.PlaneGeometry(1.0, 1.0, 4, 4).rotateX(-Math.PI / 2), M.water, water, ([x, z], m) => m.compose(p3.set(x, -0.05, z), q.identity(), s3.set(1, 1, 1)));
+    if (wm) { wm.castShadow = false; wm.receiveShadow = true; }
+    inst(G.cyl8, M.reed, reeds, ([x, z, s], m) => m.compose(p3.set(x, -0.05 + 0.12 * s, z), q.identity(), s3.set(0.012, 0.24 * s, 0.012)));
     crystals = gold.length ? { list: gold, mesh: inst(G.crystal, M.gold, gold, (g, m) => m.compose(p3.set(g.x, 0.2, g.z), q.identity(), s3.set(0.1, 0.3, 0.1))) } : null;
     scene.add(terrain);
     // the sun's shadow covers the board
@@ -148,6 +180,7 @@ export async function createGLView(frame, { tick } = {}) {
     scene.fog.near = Math.max(W, H) * 1.6; scene.fog.far = Math.max(W, H) * 4;
   }
   function updateCrystals(map, goldPerNode, t) {
+    waterTime.value = t / 1000;
     if (!crystals) return;
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3();
     crystals.list.forEach((g, k) => {
@@ -386,6 +419,7 @@ export async function createGLView(frame, { tick } = {}) {
       const u = units.get(goal.follow), eye = u.root.position.clone(); eye.y = u.size * 0.95;
       const fwd = new THREE.Vector3(Math.sin(u.yaw), -0.12, Math.cos(u.yaw));
       camera.position.lerp(eye.clone().addScaledVector(fwd, 0.05), Math.min(1, e * 2));
+      camera.up.set(0, 1, 0);
       camera.lookAt(eye.addScaledVector(fwd, 4));
       camera.fov = 70;
     } else {

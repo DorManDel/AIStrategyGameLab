@@ -473,13 +473,25 @@ export function initPlayground(root, app) {
   let ground = null;
   function syncView3d() {
     const on = cam3();
+    root.querySelector('.pg2')?.classList.toggle('cam', on);
     $('#pg-cam', root).hidden = !on;
-    for (const b of root.querySelectorAll('[data-cam="follow"],[data-cam="pov"]')) b.hidden = !app.settings.gl;
+    for (const b of root.querySelectorAll('[data-cam="follow"],[data-cam="pov"],#pg-camunit')) b.hidden = !app.settings.gl;
+    fillCamUnits();
     if (app.settings.gl) ensureGL();
     glView?.setVisible(!!app.settings.gl);
     canvas.style.touchAction = on ? 'none' : '';                    // the page must not scroll while panning the board
     canvas.style.cursor = on ? 'grab' : '';
     ui.layout = null;
+  }
+  /** The unit list next to the camera buttons (3D): pick one to look through its eyes. */
+  function fillCamUnits() {
+    const sel = $('#pg-camunit', root), s = app.match; if (!sel || !s || !app.settings.gl) return;
+    const me = humanSide(), list = s.entities.filter(e => isUnit(e) && e.hp > 0 && (me < 0 || e.owner === me));
+    const key = list.map(e => e.id).join(',') + '|' + (glView?.mode || '');
+    if (sel.dataset.key === key) return;
+    sel.dataset.key = key;
+    sel.innerHTML = `<option value="">${glView?.mode === 'pov' || glView?.mode === 'follow' ? '⟵ back to the overview' : 'View from a unit…'}</option>` +
+      list.map(e => `<option value="${e.id}">${e.owner ? 'Red' : 'Blue'} ${KIND_NAME[e.kind]} #${e.id}</option>`).join('');
   }
   function camera(action) {
     const s = app.match; if (!s) return;
@@ -686,6 +698,7 @@ export function initPlayground(root, app) {
 
   // ------------------------------------------------------------------ panels
   function refresh() {
+    fillCamUnits();
     const s = app.match; if (!s) return;
     updateSites();
     renderHud(s); renderCoach(s); renderDock(s); renderSelection(s); renderRecap(s); renderAI(s); renderLog(s); renderResult(s); renderBanner(s);
@@ -697,7 +710,7 @@ export function initPlayground(root, app) {
       const pl = s.players[p], base = baseOf(s, p), you = p === humanSide();
       const name = you ? 'You' : pl.controller === 'human' ? `Player ${p + 1}` : POLICIES[app.policies[p]]?.name || 'AI';
       const hp = base ? base.hp : 0;
-      return `<div class="hud-p ${s.active === p && !s.result ? 'active' : ''}" style="--c:${COLORS.p[p]}" data-tip="Player ${p + 1}${pl.controller === 'ai' ? ' · scripted opponent (fixed rules, not a trained model)' : ''}\nScore ${score(s, p).toFixed(0)} = Base HP + 0.5 × unit and structure value + 0.02 × Gold\nBarracks ${countKind(s, p, 'barracks')}/2 · Towers ${countKind(s, p, 'tower')}/3">
+      return `<div class="hud-p ${s.active === p && !s.result ? 'active' : ''}" style="--c:${COLORS.p[p]}" data-tip="Player ${p + 1}${pl.controller === 'ai' ? (POLICIES[app.policies[p]]?.trained ? ` · ${POLICIES[app.policies[p]].name}: a trained model (DQN)` : ` · ${POLICIES[app.policies[p]]?.name || 'AI'}: scripted (fixed rules, not a trained model)`) : ''}\nScore ${score(s, p).toFixed(0)} = Base HP + 0.5 × unit and structure value + 0.02 × Gold\nBarracks ${countKind(s, p, 'barracks')}/2 · Towers ${countKind(s, p, 'tower')}/3">
         <div class="hud-name"><span class="dot"></span><b>${esc(name)}</b>${pl.controller === 'ai' ? `<span class="tiny dim">${POLICIES[app.policies[p]]?.trained ? 'trained DQN' : 'scripted'}</span>` : ''}</div>
         <div class="hud-stats">
           <span class="g" data-tip="Gold (income last phase: +${pl.lastIncome})">${icon('gold')}${pl.gold}<i class="inc">+${pl.lastIncome}</i></span>
@@ -789,7 +802,7 @@ export function initPlayground(root, app) {
     }).join('');
     const n = ui.notice;
     const noticeHtml = n ? (n.info ? `<div class="notice info">${icon('info')}<span>${esc(n.text)}</span></div>` : n.ok ? `<div class="notice ok">${icon('check')}<span>${esc(n.text)}</span></div>`
-      : `<div class="notice err">${icon('alert')}<span><b>${REASON_TEXT[n.reason] || n.reason}</b>${n.text ? ` — ${esc(n.text)}` : ''}</span></div>`) : '';
+      : `<div class="notice err">${icon('alert')}<span>${n.reason ? `<b>${REASON_TEXT[n.reason] || n.reason}</b>${n.text ? ' — ' : ''}` : ''}${n.text ? esc(n.text) : ''}</span></div>`) : '';
     const ready = canCommand() && left <= 0;
     el.innerHTML = `
       <div class="dock-head"><b>Orders this phase</b><span class="small dim" data-tip="Each order (move, attack, harvest, build, train) costs 1 of 3. A group of selected units counts once. Orders keep running on later turns for free. Rejected orders cost nothing.">${left} of ${limit} free ${icon('info')}</span></div>
@@ -960,6 +973,13 @@ export function initPlayground(root, app) {
   }, { passive: false });
   canvas.addEventListener('click', ev => { if (gest.eatClick) { gest.eatClick = false; ev.stopImmediatePropagation(); } }, true);
   canvas.addEventListener('click', onClick);
+  $('#pg-camunit', root).addEventListener('change', ev => {
+    const id = +ev.target.value;
+    if (!ev.target.value) { if (GL() && glView.mode !== 'orbit') glView.camera('home'); fillCamUnits(); return; }
+    ui.sel = [id]; refresh();
+    if (GL() && glView.mode === 'pov' ) glView.camera('home');
+    camera('pov'); fillCamUnits();
+  });
   $('#pg-cam', root).addEventListener('click', ev => { const b = ev.target.closest('[data-cam]'); if (b) { ev.stopPropagation(); camera(b.dataset.cam); } });
   canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); ui.sel = []; ui.mode = 'auto'; refresh(); });
 
@@ -1087,6 +1107,7 @@ function template() {
             <button class="btn small" data-cam="home" data-tip="Reset the camera (H)">⌂</button>
             <button class="btn small" data-cam="follow" data-tip="Follow the selected unit (G)" hidden>⌖</button>
             <button class="btn small" data-cam="pov" data-tip="Through the selected unit's eyes (O)" hidden>👁</button>
+            <select class="input" id="pg-camunit" data-tip="Pick a unit to follow or to look through its eyes" hidden></select>
           </div>
           <div class="phase-banner" id="pg-banner"></div>
           <div class="board-overlay" id="pg-overlay"></div>
