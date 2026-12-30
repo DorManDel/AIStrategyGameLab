@@ -39,6 +39,11 @@ export default {
       return json({ id: r.meta.last_row_id }, 201, origin);
     }
 
+    if (req.method === 'GET' && url.pathname === '/') {
+      const row = await env.DB.prepare('SELECT COUNT(*) AS n FROM games').first();
+      return json({ service: 'AI Strategy Game Lab game collector', status: 'ok', games: row?.n ?? 0,
+        site: 'https://dormandel.github.io/AIStrategyGameLab/', endpoints: ['POST /v1/games', 'GET /v1/stats'] }, 200, origin);
+    }
     if (req.method === 'GET' && url.pathname === '/v1/stats') {
       const total = await env.DB.prepare('SELECT kind, COUNT(*) AS n FROM games GROUP BY kind').all();
       const pairs = await env.DB.prepare(`SELECT p0, p1, COUNT(*) AS n, SUM(winner = 0) AS w0, SUM(winner = 1) AS w1

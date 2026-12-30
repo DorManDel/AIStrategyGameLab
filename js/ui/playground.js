@@ -14,6 +14,7 @@ import { T } from '../core/map.js';
 import { astar, distanceField, neighbours, manhattan } from '../pathfinding/astar.js';
 import { applyStrategicAction } from '../ai/actions.js';
 import { sharing, setSharing, shareGame } from '../core/collect.js';
+import { createRecorder, learnFromGame, learningOn, setLearning, learnState } from '../ai/learn-from-play.js';
 import { sfx, soundOn, setSound, wakeSound } from './sound.js';
 import { newRecord, recordAI, recordHuman, finishRecord, replayer, encodeRecord, decodeRecord } from '../core/replay.js';
 import { POLICIES } from '../policies/scripted.js';
@@ -57,7 +58,8 @@ export function initPlayground(root, app) {
     app.policies = [st.spectator ? st.p1policy : null, st.opponent];
     stopReplay();
     ui.rec = newRecord({ seed: st.seed, dynamic: st.dynamic, turnLimit: st.turnLimit || 200, controllers: app.match.players.map(p => p.controller), names: app.policies.slice() });
-    Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null, multi: false });
+    Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null, multi: false, learned: null });
+    ui.learnRec = !st.spectator && learningOn() ? createRecorder(app.match, 1, st.opponent) : null;
     app.bus.emit('match', app.match);
     if (st.spectator) { ui.running = true; scheduleAI(500); }
     refresh(); renderReplay();
@@ -106,6 +108,18 @@ export function initPlayground(root, app) {
     if (s.result) {
       ui.running = false;
       if (ui.rec && !ui.replay && !ui.rec.end) { finishRecord(ui.rec, s); saveRecent(ui.rec); }
+      if (ui.learnRec && !ui.replay) {
+        const lr = ui.learnRec, T = lr.finish(); ui.learnRec = null; ui.learned = { pending: true };
+        setTimeout(() => {
+          try { ui.learned = learnFromGame(T, lr.policyId, { result: s.result }); } catch (err) { ui.learned = { error: err.message }; }
+          if (ui.learned && !ui.learned.error) app.bus.emit('model');
+          if (app.match === s) renderResult(s);
+        }, 80);
+      }
+      if (app.settings.spectator && ui.loop) {
+        ui.loopN = (ui.loopN || 0) + 1; (ui.loopScore ??= [0, 0, 0])[s.result.winner < 0 ? 2 : s.result.winner]++;
+        clearTimeout(ui.loopT); ui.loopT = setTimeout(() => { if (!ui.loop || !app.settings.spectator) return; app.settings.seed = 1 + Math.floor(Math.random() * 9999); newMatch(); }, 2500);
+      }
       app.bus.emit('result', s.result);
       sfx(humanSide() >= 0 && s.result.winner !== humanSide() ? 'lose' : 'win');
     }
@@ -136,7 +150,9 @@ export function initPlayground(root, app) {
     const p = s.active, policyId = app.policies[p];
     const snap = snapshot();
     const action = POLICIES[policyId].choose(s, p);
+    if (ui.learnRec && p === 1) ui.learnRec.decide(action);
     const res = applyStrategicAction(s, action, 'deploy');
+    if (ui.learnRec && p === 1) ui.learnRec.markInvalid(res.invalid);
     if (ui.rec) recordAI(ui.rec, p, action);
     ui.lastAI[p] = { action: res.action, executed: res.executed, mask: res.mask, turn: s.turn, policy: POLICIES[policyId].name };
     app.bus.emit('decision', { player: p, ...ui.lastAI[p] });
@@ -669,6 +685,7 @@ export function initPlayground(root, app) {
           <label class="btn small" data-tip="Open a .asglr replay file">Open file<input type="file" id="pg-rp-file" accept=".asglr,.txt" hidden></label>
         </div>`;
     }
+    html += `<label class="toggle tiny" data-tip="When you play against a trained model, the model trains on its own decisions in that game at the end of the match and is kept in this browser as 'Browser DQN' (Your model)."><input type="checkbox" id="pg-learn"${learningOn() ? ' checked' : ''}>Every game I play teaches the model (${learnState().games} so far)</label>`;
     html += `<label class="toggle tiny" data-tip="Off by default. Sends each finished game's replay code, who played and the result to the project's collector for training and evaluation. No name, account or IP is stored."><input type="checkbox" id="pg-share"${sharing() ? ' checked' : ''}>Share my finished games with the project</label>`;
     const list = recent();
     if (list.length) {
@@ -774,7 +791,7 @@ export function initPlayground(root, app) {
   function renderCoach(s) {
     const c = coach(s);
     const act = c.act ? `<button class="btn small" data-coach="${c.act[0]}">${esc(c.act[1])}</button>` : '';
-    const spec = c.spectator ? `<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn small" id="pg-play">${ui.running ? icon('pause') + 'Pause' : icon('play') + 'Play'}</button><button class="btn small" id="pg-step">${icon('step')}Step</button>
+    const spec = c.spectator ? `<span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn small" id="pg-play">${ui.running ? icon('pause') + 'Pause' : icon('play') + 'Play'}</button><button class="btn small" id="pg-step">${icon('step')}Step</button><label class="toggle tiny" data-tip="Continuous play: a new match (new seed) starts by itself after each one ends, until you turn this off"><input type="checkbox" id="pg-loop"${ui.loop ? ' checked' : ''}>Non-stop${ui.loop && ui.loopN ? ` · ${ui.loopN} played · B ${ui.loopScore[0]} / R ${ui.loopScore[1]} / D ${ui.loopScore[2]}` : ''}</label>
       <input type="range" id="pg-speed" min="0" max="4" value="${app.settings.speed}" style="width:80px" aria-label="Speed"></span>` : '';
     $('#pg-coach', root).className = `coach glass tone-${c.tone}`;
     $('#pg-coach', root).innerHTML = `<span class="coach-ic">${icon(c.tone === 'warn' ? 'alert' : c.tone === 'wait' ? 'clock' : c.tone === 'go' ? 'arrow' : 'spark')}</span><span class="coach-t">${c.text}</span>${act}${spec}`;
@@ -906,10 +923,18 @@ export function initPlayground(root, app) {
     const why = r.reason === 'base_destroyed' ? 'A Base was destroyed' : `Turn limit reached — score ${r.scores.map(x => x.toFixed(0)).join(' : ')}`;
     ov.innerHTML = `<div class="glass result-card">
       <h2 style="color:${r.winner < 0 ? 'var(--gold)' : COLORS.p[r.winner]}">${icon('flag')}${who}</h2>
-      <p>${why} · turn ${r.turn}</p>
+      <p>${why} · turn ${r.turn}</p>${learnLine()}${app.settings.spectator && ui.loop ? `<p class="small">${icon('restart')} Continuous play: the next match starts in a moment…</p>` : ''}
       <div class="kv" style="text-align:left">${[0, 1].map(p => `<dt>P${p + 1} Gold harvested</dt><dd>${s.players[p].stats.goldHarvested}</dd><dt>P${p + 1} units trained / kills</dt><dd>${s.players[p].stats.unitsTrained} / ${s.players[p].stats.kills}</dd>`).join('')}</div>
       <div class="row" style="justify-content:center;margin-top:12px"><button class="btn primary" data-act="restart">${icon('restart')}New match</button><button class="btn" data-act="dismiss">View board</button></div></div>`;
     ov.classList.add('show');
+  }
+
+  function learnLine() {
+    const L = ui.learned;
+    if (!L) return '';
+    if (L.pending) return `<p class="small">${icon('cpu')} Your model is learning from this game…</p>`;
+    if (L.error) return `<p class="small" style="color:var(--bad)">Learning from this game failed: ${esc(L.error)}</p>`;
+    return `<p class="small" style="color:var(--good)">${icon('cpu')} <b>Your model learned from this game</b>: ${L.decisions} decisions of ${esc(L.base)}, ${L.updates} training steps (${L.games} game${L.games === 1 ? '' : 's'} so far). Pick <b>Browser DQN</b> as the opponent to play the improved model.</p>`;
   }
 
   function renderBanner(s) {
@@ -1024,7 +1049,7 @@ export function initPlayground(root, app) {
     if (b.id === 'pg-step') { ui.running = false; clearTimeout(ui.timer); ui.aiBusy = false; aiTurn(); }
   });
   root.addEventListener('input', e => { if (e.target.id === 'pg-speed') app.settings.speed = +e.target.value; });
-  root.addEventListener('change', e => { if (e.target.id === 'pg-share') { setSharing(e.target.checked); renderReplay(); } });
+  root.addEventListener('change', e => { if (e.target.id === 'pg-share') { setSharing(e.target.checked); renderReplay(); } if (e.target.id === 'pg-learn') { setLearning(e.target.checked); renderReplay(); } if (e.target.id === 'pg-loop') { ui.loop = e.target.checked; ui.loopN = 0; ui.loopScore = [0, 0, 0]; if (ui.loop && app.match?.result) newMatch(); refresh(); } });
   root.addEventListener('input', e => { if (e.target.id === 'pg-rp-slider') { const k = +e.target.value; playReplay(false); seek(k); } });
   root.addEventListener('change', e => {
     if (e.target.id === 'pg-rp-file' && e.target.files[0]) {

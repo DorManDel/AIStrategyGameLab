@@ -20,6 +20,7 @@ export function setModel(json, meta = {}) {
     name: 'Browser DQN',
     description: `DQN trained in this browser (${meta.steps ? meta.steps.toLocaleString('en-US') + ' steps' : 'imported'}${meta.opponent ? ' vs ' + meta.opponent : ''}). Masked greedy choice (FR-AI-02). Not the project's SB3 model.`,
     trained: true,
+    json,
     choose(s, p) {
       const q = current.net.predict(extractFeatures(s, p));
       return maskedArgmax(q, actionMask(s, p));
@@ -60,6 +61,7 @@ function register(id, json, meta) {
     name: meta.name || id,
     description: `Trained DQN "${meta.name || id}"${meta.steps ? ', best checkpoint at ' + Number(meta.steps).toLocaleString('en-US') + ' steps' : ''}${meta.opponent ? ', trained vs ' + meta.opponent : ''}${meta.source ? ' (' + meta.source + ')' : ''}. Masked greedy choice (FR-AI-02).`,
     trained: true,
+    json,
     choose(s, p) { return maskedArgmax(net.predict(extractFeatures(s, p)), actionMask(s, p)); },
   };
 }
