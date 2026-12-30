@@ -1,0 +1,240 @@
+// Sandbox simulation: OUTSIDE the SRS. Its own small engine (it does not use or change js/core/),
+// so the assignment's game (2 players, 200 turns, phases of 3 orders) stays exactly as specified.
+// Here: 2-6 armies, free-for-all, teams or all together against a horde, no turn limit, real-time ticks.
+
+import { Rng } from '../core/rng.js';
+
+export const T = { GRASS: 0, ROCK: 1, FOREST: 2, WATER: 3, GOLD: 4 };
+export const FACTION_COLORS = ['#4f8cff', '#ff5a4f', '#3fcf6e', '#ffc23d', '#b06bff', '#3fd6d6'];
+export const FACTION_NAMES = ['Blue', 'Red', 'Green', 'Yellow', 'Purple', 'Cyan'];
+export const PERSONALITIES = {
+  rush: { name: 'Aggressive', workers: 4, attackAt: 3, towers: 0, desc: 'few workers, attacks early with small groups' },
+  turtle: { name: 'Defensive', workers: 6, attackAt: 12, towers: 3, desc: 'builds towers, waits for a big army' },
+  economy: { name: 'Economic', workers: 10, attackAt: 9, towers: 1, desc: 'many workers first, then a large army' },
+  balanced: { name: 'Balanced', workers: 7, attackAt: 6, towers: 1, desc: 'a bit of everything' },
+};
+const U = {
+  worker: { hp: 30, atk: 2, range: 1, cost: 50, speed: 1 },
+  soldier: { hp: 60, atk: 9, range: 1, cost: 80, speed: 1 },
+  archer: { hp: 40, atk: 6, range: 3, cost: 90, speed: 1 },
+  monster: { hp: 50, atk: 8, range: 1, cost: 0, speed: 1 },
+};
+const S = { base: { hp: 600, atk: 6, range: 3 }, tower: { hp: 250, atk: 10, range: 4, cost: 150 } };
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/**
+ * @param o.factions 2-6, o.mode 'ffa' | 'teams' | 'coop', o.seed, o.personalities optional array
+ */
+export function createSandbox(o = {}) {
+  const n = Math.max(2, Math.min(6, o.factions || 4)), seed = o.seed ?? 1, rng = new Rng(seed * 2654435761);
+  const W = o.width || 44, H = o.height || 30, mode = o.mode || 'ffa';
+  const terrain = new Uint8Array(W * H), gold = new Int32Array(W * H);
+  // blobs of rock, forest and water; gold mines spread around
+  const blob = (t, count, size) => {
+    for (let k = 0; k < count; k++) {
+      let x = rng.int(W), y = rng.int(H);
+      for (let s = 0; s < size; s++) {
+        if (x >= 0 && y >= 0 && x < W && y < H) terrain[y * W + x] = t;
+        const d = DIRS[rng.int(4)]; x += d[0]; y += d[1];
+      }
+    }
+  };
+  blob(T.WATER, 4, 26); blob(T.FOREST, 10, 14); blob(T.ROCK, 8, 7);
+  // a river across the map, with fords every few cells
+  if (rng.next() < 0.8) {
+    let y = Math.floor(H * (0.3 + rng.next() * 0.4));
+    for (let x = 0; x < W; x++) {
+      if (x % 9 !== 4) terrain[y * W + x] = T.WATER;
+      if (rng.next() < 0.3) { y += rng.next() < 0.5 ? -1 : 1; y = Math.max(2, Math.min(H - 3, y)); if (x % 9 !== 4) terrain[y * W + x] = T.WATER; }
+    }
+  }
+  // bases on an ellipse around the centre
+  const factions = [];
+  const pers = Object.keys(PERSONALITIES);
+  const a0 = rng.next() * Math.PI * 2;
+  for (let i = 0; i < n; i++) {
+    const a = a0 + (i / n) * Math.PI * 2;
+    const bx = Math.round(W / 2 + Math.cos(a) * (W / 2 - 4)), by = Math.round(H / 2 + Math.sin(a) * (H / 2 - 3));
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const x = bx + dx, y = by + dy; if (x >= 0 && y >= 0 && x < W && y < H) terrain[y * W + x] = T.GRASS; }
+    const team = mode === 'ffa' ? i : mode === 'teams' ? i % 2 : 0;
+    factions.push({ id: i, name: FACTION_NAMES[i], color: FACTION_COLORS[i], team, personality: o.personalities?.[i] || pers[rng.int(pers.length)],
+      gold: 200, alive: true, kills: 0, lost: 0, trained: 0, harvested: 0, base: { x: bx, y: by }, attacking: false, outAt: null });
+    // two gold mines near each base, so every army can start
+    for (let m = 0; m < 2; m++) {
+      const ma = a + Math.PI + (m ? 0.9 : -0.9), mx = Math.round(bx + Math.cos(ma) * 4), my = Math.round(by + Math.sin(ma) * 4);
+      if (mx >= 0 && my >= 0 && mx < W && my < H) { terrain[my * W + mx] = T.GOLD; gold[my * W + mx] = 1500; }
+    }
+  }
+  for (let k = 0; k < n * 2 + 2; k++) { const x = 3 + rng.int(W - 6), y = 3 + rng.int(H - 6); if (terrain[y * W + x] === T.GRASS) { terrain[y * W + x] = T.GOLD; gold[y * W + x] = 2500; } }
+  const s = { W, H, terrain, gold, factions, mode, tick: 0, nextId: 1, entities: [], log: [], rng, result: null, wave: 0, horde: mode === 'coop' };
+  for (const f of factions) {
+    add(s, { kind: 'base', owner: f.id, x: f.base.x, y: f.base.y, ...S.base });
+    for (let k = 0; k < 3; k++) spawnNear(s, f.id, 'worker', f.base.x, f.base.y);
+  }
+  note(s, mode === 'coop' ? `${n} armies stand together against the horde. Waves come from the edges and grow each time.`
+    : mode === 'teams' ? `${n} armies in two teams (Blue/Green/Purple against Red/Yellow/Cyan).` : `${n} armies, every one for itself.`);
+  return s;
+}
+
+function add(s, e) { e.id = s.nextId++; e.maxHp = e.hp; e.cool = 0; s.entities.push(e); return e; }
+const passable = (s, x, y) => x >= 0 && y >= 0 && x < s.W && y < s.H && (s.terrain[y * s.W + x] === T.GRASS);
+function spawnNear(s, owner, kind, x0, y0) {
+  const occ = occupied(s);
+  for (let r = 1; r < 6; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    const x = x0 + dx, y = y0 + dy;
+    if (passable(s, x, y) && !occ.has(y * s.W + x)) return add(s, { kind, owner, x, y, ...U[kind], carry: 0, task: null });
+  }
+  return null;
+}
+function occupied(s) { const m = new Map(); for (const e of s.entities) m.set(e.y * s.W + e.x, e); return m; }
+function note(s, text, color) { s.log.push({ tick: s.tick, text, color }); if (s.log.length > 300) s.log.splice(0, 100); }
+const teamOf = (s, owner) => owner < 0 ? -1 : s.factions[owner].team;
+const enemies = (s, a, b) => teamOf(s, a) !== teamOf(s, b);
+const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+
+/** Distance field (BFS) to a set of goal cells, through grass; goal cells themselves may be blocked. */
+function field(s, goals) {
+  const d = new Int32Array(s.W * s.H).fill(-1), q = [];
+  for (const g of goals) { d[g] = 0; q.push(g); }
+  for (let h = 0; h < q.length; h++) {
+    const c = q[h], x = c % s.W, y = (c / s.W) | 0;
+    for (const [dx, dy] of DIRS) { const nx = x + dx, ny = y + dy, n = ny * s.W + nx; if (passable(s, nx, ny) && d[n] < 0) { d[n] = d[c] + 1; q.push(n); } }
+  }
+  return d;
+}
+function stepAlong(s, e, d, occ) {
+  let best = null, bd = d[e.y * s.W + e.x] < 0 ? 1e9 : d[e.y * s.W + e.x];
+  for (const [dx, dy] of DIRS) {
+    const x = e.x + dx, y = e.y + dy, c = y * s.W + x;
+    if (!passable(s, x, y) || occ.has(c) || d[c] < 0) continue;
+    if (d[c] < bd) { bd = d[c]; best = [x, y]; }
+  }
+  if (best) { occ.delete(e.y * s.W + e.x); e.x = best[0]; e.y = best[1]; occ.set(e.y * s.W + e.x, e); }
+}
+
+export function step(s) {
+  if (s.result) return;
+  s.tick++;
+  const occ = occupied(s);
+  const fieldCache = new Map();
+  const fieldTo = (key, goals) => { if (!fieldCache.has(key)) fieldCache.set(key, field(s, goals)); return fieldCache.get(key); };
+  const mines = []; for (let i = 0; i < s.W * s.H; i++) if (s.terrain[i] === T.GOLD && s.gold[i] > 0) mines.push(i);
+  const mineField = fieldTo('mines', mines);
+
+  // ---- each army decides what to train and build
+  for (const f of s.factions) {
+    if (!f.alive) continue;
+    if (s.tick % 2 === 0) f.gold += 1;   // a small tax income, so endless games never run dry
+    const P = PERSONALITIES[f.personality], mine = s.entities.filter(e => e.owner === f.id);
+    const base = mine.find(e => e.kind === 'base');
+    const workers = mine.filter(e => e.kind === 'worker').length, army = mine.filter(e => e.kind === 'soldier' || e.kind === 'archer');
+    const towers = mine.filter(e => e.kind === 'tower').length;
+    if (s.tick % 3 === 0) {
+      if (workers < P.workers && f.gold >= U.worker.cost) { f.gold -= U.worker.cost; if (spawnNear(s, f.id, 'worker', base.x, base.y)) f.trained++; }
+      else if (towers < P.towers && f.gold >= S.tower.cost && army.length >= 2) {
+        const a = s.rng.next() * Math.PI * 2, tx = Math.round(base.x + Math.cos(a) * 3), ty = Math.round(base.y + Math.sin(a) * 3);
+        if (passable(s, tx, ty) && !occ.has(ty * s.W + tx)) { f.gold -= S.tower.cost; occ.set(ty * s.W + tx, add(s, { kind: 'tower', owner: f.id, x: tx, y: ty, ...S.tower })); note(s, `${f.name} built a tower.`, f.color); }
+      } else {
+        const kind = s.rng.next() < 0.35 ? 'archer' : 'soldier';
+        if (f.gold >= U[kind].cost) { f.gold -= U[kind].cost; if (spawnNear(s, f.id, kind, base.x, base.y)) f.trained++; }
+      }
+    }
+    // go out when the army is big enough; come back when it shrinks to a third
+    if (!f.attacking && army.length >= 2 && s.tick - (s.lastFight || 0) > 250) { f.attacking = true; note(s, `${f.name} grows restless and marches out.`, f.color); }
+    if (!f.attacking && army.length >= P.attackAt) { f.attacking = true; note(s, `${f.name} (${P.name}) attacks with ${army.length} fighters.`, f.color); }
+    else if (f.attacking && army.length < Math.max(1, Math.floor(P.attackAt / 3))) f.attacking = false;
+  }
+
+  // ---- horde waves (co-op mode)
+  if (s.horde && s.tick % 100 === 60) {
+    s.wave++;
+    const k = 2 + s.wave;
+    for (let j = 0; j < k; j++) {
+      const side = s.rng.int(4), x = side === 0 ? 0 : side === 1 ? s.W - 1 : s.rng.int(s.W), y = side === 2 ? 0 : side === 3 ? s.H - 1 : s.rng.int(s.H);
+      const m = spawnNear(s, -1, 'monster', x, y); if (m) { m.hp = m.maxHp = U.monster.hp + s.wave * 4; m.atk = U.monster.atk + Math.floor(s.wave / 3); }
+    }
+    note(s, `Wave ${s.wave}: ${k} monsters come from the edges!`, '#e06666');
+  }
+
+  // ---- units act
+  for (const e of s.entities.slice()) {
+    if (e.hp <= 0 || e.kind === 'base' || e.kind === 'tower') continue;
+    if (e.kind === 'worker') { worker(s, e, occ, mineField, fieldTo); continue; }
+    const f = e.owner >= 0 ? s.factions[e.owner] : null;
+    // nearest enemy within 6 cells: fight it; otherwise follow the army's plan
+    let foe = null, fd = 1e9;
+    for (const o of s.entities) if (o.hp > 0 && enemies(s, e.owner, o.owner)) { const d = dist(e, o); if (d < fd) { fd = d; foe = o; } }
+    if (foe && fd <= e.range) { hit(s, e, foe); continue; }
+    if (foe && (fd <= 6 || e.kind === 'monster' || f?.attacking)) {
+      const target = e.kind === 'monster' || fd <= 6 ? foe : nearestEnemyBase(s, e) || foe;
+      stepAlong(s, e, fieldTo('t' + target.id, [target.y * s.W + target.x]), occ);
+    } else if (f) {
+      const b = f.base; if (dist(e, b) > 3) stepAlong(s, e, fieldTo('home' + f.id, [b.y * s.W + b.x]), occ);
+    }
+  }
+  // ---- towers and bases shoot
+  for (const e of s.entities) {
+    if (e.hp <= 0 || (e.kind !== 'tower' && e.kind !== 'base')) continue;
+    let foe = null, fd = 1e9;
+    for (const o of s.entities) if (o.hp > 0 && enemies(s, e.owner, o.owner) && o.kind !== 'base' && o.kind !== 'tower') { const d = dist(e, o); if (d < fd) { fd = d; foe = o; } }
+    if (foe && fd <= e.range) hit(s, e, foe);
+  }
+  // ---- remove the dead; an army whose base falls is out, with all its units
+  for (const e of s.entities) if (e.hp <= 0 && e.kind === 'base' && e.owner >= 0) {
+    const f = s.factions[e.owner]; f.alive = false;
+    note(s, `${f.name}'s castle has fallen${e.killer != null && e.killer >= 0 ? ' to ' + s.factions[e.killer].name : e.killer === -1 ? ' to the horde' : ''}. ${f.name} is out.`, f.color);
+    for (const o of s.entities) if (o.owner === e.owner) o.hp = 0;
+  }
+  for (const e of s.entities) if (e.hp <= 0 && e.owner >= 0) s.factions[e.owner].lost++;
+  s.entities = s.entities.filter(e => e.hp > 0);
+  s.shots = s.pendingShots || []; s.pendingShots = [];
+
+  // ---- end
+  const teams = new Set(s.factions.filter(f => f.alive).map(f => f.team));
+  if (s.horde) {
+    if (!teams.size) s.result = { text: `The horde won at wave ${s.wave}.`, tick: s.tick, team: -1 };
+  } else if (teams.size <= 1) {
+    const t = [...teams][0], win = s.factions.filter(f => f.team === t);
+    s.result = { text: teams.size ? `${win.map(f => f.name).join(' + ')} win${win.length > 1 ? '' : 's'}!` : 'Nobody is left.', tick: s.tick, team: t ?? -1, color: win[0]?.color };
+  }
+  if (s.result) note(s, s.result.text + ` (tick ${s.tick})`, s.result.color);
+}
+
+function nearestEnemyBase(s, e) {
+  let best = null, bd = 1e9;
+  for (const o of s.entities) if (o.kind === 'base' && enemies(s, e.owner, o.owner)) { const d = dist(e, o); if (d < bd) { bd = d; best = o; } }
+  return best;
+}
+function hit(s, a, b) {
+  if (a.cool > 0) { a.cool--; return; }
+  b.hp -= a.atk; s.lastFight = s.tick; a.cool = a.kind === 'archer' || a.kind === 'tower' ? 1 : 0;
+  (s.pendingShots ??= []).push({ from: [a.x, a.y], to: [b.x, b.y], owner: a.owner, ranged: a.range > 1 });
+  if (b.hp <= 0) { b.killer = a.owner; if (a.owner >= 0) s.factions[a.owner].kills++; }
+}
+function worker(s, e, occ, mineField, fieldTo) {
+  const f = s.factions[e.owner], b = f.base;
+  if (e.carry >= 10) {
+    if (dist(e, b) <= 1) { f.gold += e.carry; f.harvested += e.carry; e.carry = 0; }
+    else stepAlong(s, e, fieldTo('home' + f.id, [b.y * s.W + b.x]), occ);
+    return;
+  }
+  // next to a mine: dig
+  for (const [dx, dy] of DIRS) {
+    const x = e.x + dx, y = e.y + dy, c = y * s.W + x;
+    if (x >= 0 && y >= 0 && x < s.W && y < s.H && s.terrain[c] === T.GOLD && s.gold[c] > 0) {
+      const g = Math.min(5, s.gold[c]); s.gold[c] -= g; e.carry += g; e.dig = s.tick;
+      if (s.gold[c] <= 0) { s.terrain[c] = T.GRASS; note(s, 'A gold mine ran dry.'); }
+      return;
+    }
+  }
+  stepAlong(s, e, mineField, occ);
+}
+
+export function summary(s) {
+  return s.factions.map(f => {
+    const mine = s.entities.filter(e => e.owner === f.id);
+    return { ...f, units: mine.filter(e => e.kind !== 'base' && e.kind !== 'tower').length, workers: mine.filter(e => e.kind === 'worker').length,
+      army: mine.filter(e => e.kind === 'soldier' || e.kind === 'archer').length, towers: mine.filter(e => e.kind === 'tower').length,
+      baseHp: mine.find(e => e.kind === 'base')?.hp ?? 0 };
+  });
+}

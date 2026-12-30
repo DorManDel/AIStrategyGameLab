@@ -12,6 +12,7 @@ const VIEWS = [
   { id: 'pathfinding', label: 'Pathfinding Lab', icon: 'route', load: async el => (await import('./ui/pathlab.js')).initPathLab(el, app) },
   { id: 'ai', label: 'AI Lab', icon: 'brain', load: async el => (await import('./ui/ailab.js')).initAILab(el, app) },
   { id: 'train', label: 'Training', icon: 'cpu', load: async el => (await import('./ui/training.js')).initTraining(el, app) },
+  { id: 'sandbox', label: 'Sandbox', icon: 'sword', load: async el => (await import('./ui/sandbox.js')).initSandbox(el, app) },
   { id: 'rules', label: 'Game Rules', icon: 'book', load: async el => (await import('./ui/rules.js')).initRules(el, app) },
   { id: 'architecture', label: 'Architecture', icon: 'layers', load: async el => (await import('./ui/architecture.js')).initArchitecture(el, app) },
   { id: 'experiments', label: 'Experiments', icon: 'flask', load: async el => (await import('./ui/experiments.js')).initExperiments(el, app) },
