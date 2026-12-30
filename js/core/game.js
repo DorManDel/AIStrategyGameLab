@@ -242,7 +242,11 @@ function orderGoal(s, u, grid) {
         } else return { done: true };
       }
       if (manhattan(u.cell, t.cell, s.map.width) <= range) return { goal: u.cell };
-      return { goal: nearestReachable(s, u.cell, attackCells(s, t, range), { reserved, selfId: u.id, grid }) };
+      const g = nearestReachable(s, u.cell, attackCells(s, t, range), { reserved, selfId: u.id, grid });
+      if (g >= 0 || !crowdRules(s)) return { goal: g };
+      // v2: all attack cells taken (by friends or foes): wait close to the target instead of dropping the order
+      const near = nearestToCell(s, t.cell, u, reserved, grid, range + 3);
+      return near >= 0 && near !== u.cell ? { goal: near } : { wait: true };
     }
     case 'defend': {
       const base = baseOf(s, u.owner);
@@ -498,6 +502,8 @@ function validateAndApply(s, p, cmd) {
         const range = s.cfg.units[u.kind].range;
         let goal = manhattan(u.cell, t.cell, W) <= range ? u.cell
           : nearestReachable(s, u.cell, attackCells(s, t, range), { reserved, selfId: u.id, grid });
+        // v2: when every cell next to the target is taken, the extra units wait close by and step in later
+        if (goal < 0 && crowdRules(s)) goal = nearestToCell(s, t.cell, u, reserved, grid, range + 3);
         if (goal < 0) return reject(REASONS.NO_ROUTE, `${label(u)} cannot reach a cell next to the target.`);
         reserved.add(goal);
         const r = goal === u.cell ? { found: true, path: [u.cell] } : astar(grid, u.cell, goal);
