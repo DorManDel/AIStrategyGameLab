@@ -1,7 +1,7 @@
 // 3D view of the Sandbox (outside the SRS): the same KayKit models as the Playground's 3D board (CC0, Kay Lousberg).
 // Knights are soldiers and archers, peasants are workers, darkened red barbarians are the horde; castles and towers
-// carry their army's colour on a banner and a ring. Drag to turn the camera, wheel to zoom. Loaded only when the
-// 3D button is pressed.
+// carry their army's colour on a banner and a ring. Left-drag moves the map, right-drag turns it, wheel zooms,
+// WASD/arrows move, Q/E turn, double-click resets. Loaded only when the 3D button is pressed.
 
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/addons/loaders/GLTFLoader.js';
@@ -110,13 +110,38 @@ export async function createSandbox3D(container) {
   }
   const play = (u, name) => { if (u.cur === name || !u.act[name]) return; u.act[u.cur]?.fadeOut(0.15); u.act[name].reset().fadeIn(0.15).play(); u.cur = name; };
 
-  // ---- camera: drag to turn, wheel to zoom
-  const cam = { yaw: 0.6, pitch: 0.95, dist: 40 };
+  // ---- camera, as in strategy games: left-drag moves the map, right-drag (or Shift+drag) turns it, wheel zooms,
+  // WASD / arrow keys move, Q/E turn. The camera eases towards its goal every frame.
+  const cam = { yaw: 0.6, pitch: 0.95, dist: 40, tx: 0, tz: 0 }, goal = { ...cam };
   let drag = null;
-  el.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); });
-  el.addEventListener('pointerup', () => { drag = null; });
-  el.addEventListener('pointermove', e => { if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * 0.006; cam.pitch = Math.max(0.35, Math.min(1.45, cam.pitch + (e.clientY - drag[1]) * 0.005)); drag = [e.clientX, e.clientY]; });
-  el.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.max(10, Math.min(80, cam.dist * (e.deltaY > 0 ? 1.1 : 0.9))); }, { passive: false });
+  const keys = new Set();
+  el.tabIndex = 0;
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('pointerdown', e => { el.focus(); drag = { x: e.clientX, y: e.clientY, turn: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointerup', e => { drag = null; try { el.releasePointerCapture(e.pointerId); } catch { /* already released */ } });
+  el.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.turn) { goal.yaw -= dx * 0.008; goal.pitch = Math.max(0.35, Math.min(1.5, goal.pitch + dy * 0.006)); return; }
+    // move the point under the cursor with it: scale by distance, along the camera's ground axes
+    const k = goal.dist / Math.max(300, el.clientHeight) * 1.6, c = Math.cos(goal.yaw), sn = Math.sin(goal.yaw);
+    goal.tx -= (dx * c - dy * sn) * k * 0.9; goal.tz -= (-dx * sn - dy * c) * k * 0.9;
+    goal.tx = Math.max(-W / 2, Math.min(W / 2, goal.tx)); goal.tz = Math.max(-H / 2, Math.min(H / 2, goal.tz));
+  });
+  el.addEventListener('wheel', e => { e.preventDefault(); goal.dist = Math.max(6, Math.min(90, goal.dist * (e.deltaY > 0 ? 1.12 : 0.89))); }, { passive: false });
+  el.addEventListener('keydown', e => { if (/^(Arrow|Key[WASDQE])/.test(e.code)) { keys.add(e.code); e.preventDefault(); } });
+  el.addEventListener('keyup', e => keys.delete(e.code));
+  el.addEventListener('blur', () => keys.clear());
+  el.addEventListener('dblclick', () => Object.assign(goal, { yaw: 0.6, pitch: 0.95, tx: 0, tz: 0, dist: Math.max(W, H) * 0.8 }));
+  function moveKeys(dt) {
+    const v = goal.dist * 0.9 * dt, c = Math.cos(goal.yaw), sn = Math.sin(goal.yaw);
+    let f = 0, r = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) f++; if (keys.has('KeyS') || keys.has('ArrowDown')) f--;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) r++; if (keys.has('KeyA') || keys.has('ArrowLeft')) r--;
+    if (keys.has('KeyQ')) goal.yaw += dt * 1.6; if (keys.has('KeyE')) goal.yaw -= dt * 1.6;
+    goal.tx += (r * c - f * sn) * v; goal.tz += (-r * sn - f * c) * v;
+    goal.tx = Math.max(-W / 2, Math.min(W / 2, goal.tx)); goal.tz = Math.max(-H / 2, Math.min(H / 2, goal.tz));
+  }
 
   const clock = new THREE.Clock();
   let lastTick = -1;
@@ -152,9 +177,12 @@ export async function createSandbox3D(container) {
     }
     for (let i = dying.length - 1; i >= 0; i--) { dying[i].u.mixer?.update(dt); if (now > dying[i].until) { scene.remove(dying[i].u.root); dying.splice(i, 1); } }
     for (const v of statics.values()) v.flag.rotation.y = Math.sin(now * 2 + v.root.position.x) * 0.25;
+    moveKeys(dt);
+    const e = 1 - Math.exp(-dt * 10);
+    for (const k of ['yaw', 'pitch', 'dist', 'tx', 'tz']) cam[k] += (goal[k] - cam[k]) * e;
     const r = cam.dist;
-    camera.position.set(Math.sin(cam.yaw) * Math.cos(cam.pitch) * r, Math.sin(cam.pitch) * r, Math.cos(cam.yaw) * Math.cos(cam.pitch) * r);
-    camera.lookAt(0, 0, 0);
+    camera.position.set(cam.tx + Math.sin(cam.yaw) * Math.cos(cam.pitch) * r, Math.sin(cam.pitch) * r, cam.tz + Math.cos(cam.yaw) * Math.cos(cam.pitch) * r);
+    camera.lookAt(cam.tx, 0, cam.tz);
     sun.position.set(18, 30, 12);
     renderer.render(scene, camera);
   }
@@ -171,7 +199,7 @@ export async function createSandbox3D(container) {
         for (const u of units.values()) scene.remove(u.root);
         for (const v of statics.values()) scene.remove(v.root);
         units.clear(); statics.clear(); s = state; W = s.W; H = s.H; lastTick = -1; terrainKey = '';
-        cam.dist = Math.max(W, H) * 0.8;
+        Object.assign(goal, { tx: 0, tz: 0, dist: Math.max(W, H) * 0.8 }); Object.assign(cam, goal);
       }
       const key = s.terrain.join('');
       if (key !== terrainKey) { terrainKey = key; buildTerrain(); }
