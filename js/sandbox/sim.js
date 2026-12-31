@@ -204,6 +204,7 @@ export function step(s) {
     // nearest enemy within 6 cells: fight it; otherwise follow the army's plan
     let foe = null, fd = 1e9;
     for (const o of s.entities) if (o.hp > 0 && enemies(s, e.owner, o.owner)) { const d = dist(e, o); if (d < fd) { fd = d; foe = o; } }
+    if (e.order && unitOrder(s, e, foe, fd, occ, fieldTo)) continue;   // a player's order to this unit
     if (foe && fd <= e.range) { hit(s, e, foe); continue; }
     if (foe && (fd <= 6 || e.kind === 'monster' || f?.attacking)) {
       const target = e.kind === 'monster' || fd <= 6 ? foe : nearestEnemyBase(s, e) || foe;
@@ -238,6 +239,45 @@ export function step(s) {
     s.result = { text: teams.size ? `${win.map(f => f.name).join(' + ')} win${win.length > 1 ? '' : 's'}!` : 'Nobody is left.', tick: s.tick, team: t ?? -1, color: win[0]?.color };
   }
   if (s.result) note(s, s.result.text + ` (tick ${s.tick})`, s.result.color);
+}
+
+/** Player orders to single fighters (multiplayer): move to a cell and hold there, or attack one target.
+ *  Returns true when the order used the unit's turn. Holding units still fight enemies in reach. */
+function unitOrder(s, e, foe, fd, occ, fieldTo) {
+  const o = e.order;
+  if (o.type === 'attack') {
+    const t = s.entities.find(x => x.id === o.id && x.hp > 0);
+    if (!t || !enemies(s, e.owner, t.owner)) { e.order = { type: 'hold', x: e.x, y: e.y }; return false; }
+    if (dist(e, t) <= e.range) hit(s, e, t);
+    else stepAlong(s, e, fieldTo('t' + t.id, [t.y * s.W + t.x]), occ);
+    return true;
+  }
+  if (foe && fd <= e.range) { hit(s, e, foe); return true; }
+  if (o.type === 'move' || o.type === 'hold') {
+    if (e.x === o.x && e.y === o.y) { o.type = 'hold'; return true; }
+    const before = e.y * s.W + e.x;
+    stepAlong(s, e, fieldTo('p' + (o.y * s.W + o.x), [o.y * s.W + o.x]), occ);
+    if (e.y * s.W + e.x === before) { o.stuck = (o.stuck || 0) + 1; if (o.stuck > 24) { o.x = e.x; o.y = e.y; o.type = 'hold'; } }   // the spot is taken: stay near it
+    return true;
+  }
+  return false;
+}
+/** Gives a move or attack order to some of an army's fighters (ids that are not its fighters are ignored). */
+export function orderUnits(s, owner, ids, order) {
+  const set = new Set(ids), units = s.entities.filter(e => set.has(e.id) && e.owner === owner && (e.kind === 'soldier' || e.kind === 'archer'));
+  if (order.type === 'attack' && Number.isInteger(order.id)) for (const e of units) e.order = { type: 'attack', id: order.id };
+  else if (order.type === 'move' && Number.isInteger(order.x) && Number.isInteger(order.y)) {
+    // spread the group around the spot, so they do not all fight for one cell
+    const ring = [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [0, 2], [-2, 0], [0, -2]];
+    let k = 0;
+    for (const e of units) {
+      let spot = null;
+      while (k < ring.length && !spot) { const x = order.x + ring[k][0], y = order.y + ring[k][1]; k++; if (passable(s, x, y)) spot = [x, y]; }
+      const [x, y] = spot || [order.x, order.y];
+      e.order = { type: 'move', x, y };
+    }
+  } else if (order.type === 'free') for (const e of units) e.order = null;
+  return units.length;
 }
 
 function nearestEnemyBase(s, e) {
@@ -282,6 +322,10 @@ function commanded(s, f, base, occ) {
   else if (a === 4 && f.gold >= S.tower.cost) {
     const ang = s.rng.next() * Math.PI * 2, tx = Math.round(base.x + Math.cos(ang) * 3), ty = Math.round(base.y + Math.sin(ang) * 3);
     if (passable(s, tx, ty) && !occ.has(ty * s.W + tx)) { f.gold -= S.tower.cost; occ.set(ty * s.W + tx, add(s, { kind: 'tower', owner: f.id, x: tx, y: ty, ...S.tower })); note(s, `${f.name} (${f.brain.name}) built a tower.`, f.color); }
+  } else if (a >= 6 && a <= 9 && f.brain?.human && s.entities.some(e => e.owner === f.id && e.order)) {
+    for (const e of s.entities) if (e.owner === f.id) e.order = null;          // a whole-army order takes back the single ones
+    f.attacking = a === 6 || a === 7;
+    note(s, `${f.name} ${BRAIN_NAMES[a]}.`, f.color);
   } else if ((a === 6 || a === 7) && !f.attacking) { f.attacking = true; note(s, `${f.name} (${f.brain.name}) ${BRAIN_NAMES[a]}.`, f.color); }
   else if ((a === 8 || a === 9) && f.attacking) { f.attacking = false; note(s, `${f.name} (${f.brain.name}) ${BRAIN_NAMES[a]}.`, f.color); }
   f.lastAction = a;
@@ -301,19 +345,19 @@ export function snapshot(s, full = false) {
   const snap = {
     tick: s.tick, wave: s.wave, mode: s.mode, horde: s.horde, result: s.result,
     f: s.factions.map(f => ({ id: f.id, name: f.name, color: f.color, team: f.team, personality: f.personality, gold: f.gold, alive: f.alive,
-      kills: f.kills, lost: f.lost, attacking: f.attacking, target: f.target, human: f.brain?.human ? f.brain.owner : null, brain: f.brain ? f.brain.name : null })),
-    e: s.entities.map(e => [e.id, e.kind, e.owner, e.x, e.y, e.hp, e.maxHp, e.carry || 0]),
+      kills: f.kills, lost: f.lost, attacking: f.attacking, target: f.target, income: f.income, human: f.brain?.human ? f.brain.owner : null, brain: f.brain ? f.brain.name : null })),
+    e: s.entities.map(e => [e.id, e.kind, e.owner, e.x, e.y, e.hp, e.maxHp, e.carry || 0, e.order ? (e.order.type === 'attack' ? 2 : 1) : 0]),
     shots: s.shots || [], log: s.log.slice(-40),
     gold: [], };
   for (let i = 0; i < s.W * s.H; i++) if (s.terrain[i] === T.GOLD) snap.gold.push(i, s.gold[i]);
-  if (full) Object.assign(snap, { W: s.W, H: s.H, terrain: Array.from(s.terrain) });
+  if (full) Object.assign(snap, { W: s.W, H: s.H, terrain: Array.from(s.terrain), goldStart: s.goldStart, rockShare: s.rockShare });
   return snap;
 }
 /** Builds (with a full snapshot) or updates a read-only copy of the state that the renderers can draw. */
 export function applySnapshot(m, snap) {
   if (snap.terrain) {                       // a full copy: a new map, or a refresh of the same one (keeps the 3D view)
     if (!m || m.W !== snap.W || m.H !== snap.H) m = { W: snap.W, H: snap.H, gold: new Int32Array(snap.W * snap.H), log: [], mirror: true };
-    m.terrain = Uint8Array.from(snap.terrain);
+    m.terrain = Uint8Array.from(snap.terrain); m.goldStart = snap.goldStart; m.rockShare = snap.rockShare;
   }
   if (!m) return null;
   const goldNow = new Set();
@@ -321,7 +365,7 @@ export function applySnapshot(m, snap) {
   for (let i = 0; i < m.W * m.H; i++) if (m.terrain[i] === T.GOLD && !goldNow.has(i)) { m.terrain[i] = T.GRASS; m.gold[i] = 0; }
   Object.assign(m, { tick: snap.tick, wave: snap.wave, mode: snap.mode, horde: snap.horde, result: snap.result, shots: snap.shots, log: snap.log });
   m.factions = snap.f.map(f => ({ ...f, brain: f.brain ? { name: f.brain, human: f.human != null } : null, base: null }));
-  m.entities = snap.e.map(([id, kind, owner, x, y, hp, maxHp, carry]) => ({ id, kind, owner, x, y, hp, maxHp, carry }));
+  m.entities = snap.e.map(([id, kind, owner, x, y, hp, maxHp, carry, ord]) => ({ id, kind, owner, x, y, hp, maxHp, carry, ord }));
   for (const f of m.factions) { const b = m.entities.find(e => e.kind === 'base' && e.owner === f.id); f.base = b ? { x: b.x, y: b.y } : f.base; }
   return m;
 }

@@ -1,5 +1,6 @@
 // Game collector for AI Strategy Game Lab (Cloudflare Worker + D1).
 //   POST /v1/games   {code, kind, names:[p0,p1], winner, turn, client}   from the site, only with the player's consent
+//   GET  /v1/gif?q=<text>  GIF search for the room chat (needs the GIPHY_KEY secret)
 //   GET  /v1/room/<CODE>  (WebSocket) a multiplayer Sandbox room, see room.js
 //   GET  /v1/leaderboard   human players ('human' or 'human:<nickname>') per opponent
 //   GET  /v1/stats   counts and win rates per pairing (public, aggregate only)
@@ -25,6 +26,19 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url), origin = req.headers.get('Origin') || '';
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
+
+    // GIF search for the room chat, through the server so the GIPHY key stays private (secret GIPHY_KEY)
+    if (req.method === 'GET' && url.pathname === '/v1/gif') {
+      if (!ORIGINS.includes(origin)) return json({ error: 'origin' }, 403, origin);
+      if (!env.GIPHY_KEY) return json({ error: 'no-key' }, 503, origin);
+      const q = (url.searchParams.get('q') || '').slice(0, 50);
+      const api = q ? `https://api.giphy.com/v1/gifs/search?q=${encodeURIComponent(q)}&` : 'https://api.giphy.com/v1/gifs/trending?';
+      const r = await fetch(`${api}api_key=${env.GIPHY_KEY}&limit=18&rating=pg`, { cf: { cacheTtl: 300 } });
+      if (!r.ok) return json({ error: 'giphy' }, 502, origin);
+      const j = await r.json();
+      const gifs = (j.data || []).map(g => ({ preview: g.images?.fixed_height_small?.url, url: g.images?.fixed_height?.url, title: g.title })).filter(g => g.url && g.preview);
+      return json({ gifs }, 200, origin);
+    }
 
     // multiplayer rooms (Sandbox): wss://api.dormandel.com/v1/room/<CODE>
     const room = url.pathname.match(/^\/v1\/room\/([A-Z0-9]{4,8})$/);

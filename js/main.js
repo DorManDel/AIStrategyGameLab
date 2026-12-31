@@ -15,6 +15,7 @@ const VIEWS = [
   { id: 'ai', label: 'AI Lab', icon: 'brain', load: async el => (await import('./ui/ailab.js')).initAILab(el, app) },
   { id: 'train', label: 'Training', icon: 'cpu', load: async el => (await import('./ui/training.js')).initTraining(el, app) },
   { id: 'sandbox', label: 'Sandbox', icon: 'sword', load: async el => (await import('./ui/sandbox.js')).initSandbox(el, app) },
+  { id: 'friends', label: 'Friends', icon: 'users', load: async el => (await import('./ui/friends.js')).initFriends(el, app) },
   { id: 'rules', label: 'Game Rules', icon: 'book', load: async el => (await import('./ui/rules.js')).initRules(el, app) },
   { id: 'architecture', label: 'Architecture', icon: 'layers', load: async el => (await import('./ui/architecture.js')).initArchitecture(el, app) },
   { id: 'experiments', label: 'Experiments', icon: 'flask', load: async el => (await import('./ui/experiments.js')).initExperiments(el, app) },
@@ -57,6 +58,7 @@ installTooltips();
 buildTabs();
 // The Playground always loads first so the other views can read the live match state.
 await show('playground');
+if (new URLSearchParams(location.search).has('room')) history.replaceState(null, '', location.pathname + location.search + '#friends');   // an invitation link
 const initial = location.hash.slice(1);
 if (initial && initial !== 'playground') await show(initial);
 addEventListener('hashchange', () => show(location.hash.slice(1)));
@@ -66,7 +68,7 @@ import('./ui/feedback.js').then(m => m.initFeedback(app)).catch(() => {});
 
 // First visit: a short welcome with the four main ways to use the site (?welcome shows it again).
 const qs = new URLSearchParams(location.search);
-if ((!localStorage.getItem('asgl.welcome.v1') && !initial && !qs.has('replay')) || qs.has('welcome')) {
+if ((!localStorage.getItem('asgl.welcome.v1') && !initial && !qs.has('replay') && !qs.has('room')) || qs.has('welcome')) {
   const w = document.createElement('div'); w.className = 'welcome';
   const tile = (id, ic, title, text) => `<button class="w-tile" data-w="${id}"><b>${icon(ic)}${title}</b><span class="small">${text}</span></button>`;
   w.innerHTML = `<div class="glass w-card"><h2 style="margin:0">Welcome to AI Strategy Game Lab</h2>

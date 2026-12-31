@@ -15,7 +15,7 @@ on:
         default: "150"
       opponents:
         description: "opponents, comma-separated (each match draws one)"
-        default: "random-valid,rush,turtle,warlord"
+        default: "random-valid,rush,turtle,warlord,warlord-evo"
       self_play:
         description: "self-play: start from the best model, train also against it and copies of itself (SRS D-06, optional)"
         type: boolean
@@ -57,7 +57,7 @@ jobs:
           python auto_train.py
           --steps "${{ inputs.steps || '1500000' }}"
           --max-minutes "${{ inputs.minutes || '150' }}"
-          --opponents "${{ inputs.opponents || 'random-valid,rush,turtle,warlord' }}"
+          --opponents "${{ inputs.opponents || 'random-valid,rush,turtle,warlord,warlord-evo' }}"
           --envs 4
           ${{ (github.event_name == 'schedule' || inputs.self_play) && '--self-play' || '' }}
           ${{ inputs.time_cost && format('--time-cost {0}', inputs.time_cost) || '' }}

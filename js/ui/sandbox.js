@@ -6,7 +6,7 @@ import { createSandbox, step, summary, T, PERSONALITIES } from '../sandbox/sim.j
 import { modelBrain } from '../sandbox/brain.js';
 import { POLICIES } from '../policies/scripted.js';
 import { MLP } from '../ai/nn.js';
-import { initMultiplayer } from './sandbox-mp.js';
+import { background, drawSandbox } from '../sandbox/draw2d.js';
 
 const SPEEDS = [[1, 'Slow'], [3, 'Normal'], [8, 'Fast'], [25, 'Very fast']];
 
@@ -38,7 +38,7 @@ export function initSandbox(root) {
         </div>
         <p class="small" id="sb-stat" style="margin:10px 0 0"></p>
       </div>
-      <div class="glass card" id="sb-mp"></div>
+      <div class="glass card small row" style="justify-content:space-between;gap:8px"><span>${icon('users')} Play this with friends: rooms, chat, your own army.</span><a class="btn small primary" href="#friends">Friends</a></div>
       <div class="glass card"><h3 style="margin-top:0">Armies</h3><div class="scroll-box" style="max-height:260px"><table class="tbl" id="sb-table"></table></div></div>
       <div class="glass card"><h3 style="margin-top:0">What is happening</h3><div class="scroll-box sb-log" id="sb-log" style="max-height:240px"></div></div>
       <div class="glass card small"><b>Personalities:</b> ${Object.values(PERSONALITIES).map(p => `<b>${p.name}</b>: ${p.desc}`).join(' · ')}. Workers (small dots) carry gold from the mines to their castle; squares are soldiers, triangles are archers, towers shoot from 4 cells.</div>
@@ -83,53 +83,11 @@ export function initSandbox(root) {
     }
     return cell * devicePixelRatio;
   }
-  function background(c) {
-    const s = st.s, bg = document.createElement('canvas'); bg.width = canvas.width; bg.height = canvas.height;
-    const g = bg.getContext('2d');
-    for (let y = 0; y < s.H; y++) for (let x = 0; x < s.W; x++) {
-      const t = s.terrain[y * s.W + x], h = ((x * 73856093) ^ (y * 19349663)) % 7;
-      g.fillStyle = t === T.WATER ? `hsl(205,60%,${36 + h}%)` : `hsl(${95 + h * 2},38%,${30 + h}%)`;
-      g.fillRect(x * c, y * c, c + 1, c + 1);
-      if (t === T.FOREST) { for (let k = 0; k < 3; k++) { g.fillStyle = `hsl(${120 + k * 8},45%,${20 + k * 4}%)`; g.beginPath(); g.arc(x * c + c * (0.3 + 0.2 * k), y * c + c * (0.35 + 0.15 * ((k + h) % 3)), c * 0.28, 0, 7); g.fill(); } }
-      if (t === T.ROCK) { g.fillStyle = '#7d8590'; g.beginPath(); g.moveTo(x * c + c * 0.15, y * c + c * 0.85); g.lineTo(x * c + c * 0.45, y * c + c * 0.15); g.lineTo(x * c + c * 0.9, y * c + c * 0.8); g.fill(); g.fillStyle = '#a3abb5'; g.beginPath(); g.moveTo(x * c + c * 0.45, y * c + c * 0.15); g.lineTo(x * c + c * 0.6, y * c + c * 0.5); g.lineTo(x * c + c * 0.35, y * c + c * 0.55); g.fill(); }
-    }
-    return bg;
-  }
   function render(now = performance.now()) {
     const s = st.s; if (!s) return;
     const c = size();
-    if (!st.bg) st.bg = background(c);
-    ctx.drawImage(st.bg, 0, 0);
-    // water shimmer
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    for (let i = 0; i < s.W * s.H; i++) if (s.terrain[i] === T.WATER && ((i * 7 + Math.floor(now / 400)) % 11 === 0)) ctx.fillRect((i % s.W) * c + c * 0.2, Math.floor(i / s.W) * c + c * 0.45, c * 0.6, c * 0.08);
-    for (let i = 0; i < s.W * s.H; i++) if (s.terrain[i] === T.GOLD) {
-      const x = (i % s.W) * c, y = Math.floor(i / s.W) * c;
-      ctx.fillStyle = '#5b4a2a'; ctx.fillRect(x + c * 0.1, y + c * 0.55, c * 0.8, c * 0.35);
-      ctx.fillStyle = '#ffcc33'; ctx.beginPath(); ctx.moveTo(x + c * 0.5, y + c * 0.1); ctx.lineTo(x + c * 0.8, y + c * 0.55); ctx.lineTo(x + c * 0.5, y + c * 0.8); ctx.lineTo(x + c * 0.2, y + c * 0.55); ctx.fill();
-    }
-    const col = e => e.owner < 0 ? '#2b2b2b' : s.factions[e.owner].color;
-    for (const e of s.entities) {
-      const x = e.x * c, y = e.y * c, k = col(e);
-      ctx.fillStyle = k; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = Math.max(1, c * 0.06);
-      if (e.kind === 'base') {
-        ctx.fillRect(x - c * 0.35, y - c * 0.35, c * 1.7, c * 1.7); ctx.strokeRect(x - c * 0.35, y - c * 0.35, c * 1.7, c * 1.7);
-        ctx.fillStyle = 'rgba(255,255,255,.85)'; for (let t = 0; t < 4; t++) ctx.fillRect(x - c * 0.35 + t * c * 0.45, y - c * 0.55, c * 0.3, c * 0.3);
-      } else if (e.kind === 'tower') { ctx.beginPath(); ctx.arc(x + c / 2, y + c / 2, c * 0.42, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fillRect(x + c * 0.4, y + c * 0.2, c * 0.2, c * 0.6); }
-      else if (e.kind === 'worker') { ctx.beginPath(); ctx.arc(x + c / 2, y + c / 2, c * 0.22, 0, 7); ctx.fill(); ctx.stroke(); if (e.carry) { ctx.fillStyle = '#ffcc33'; ctx.fillRect(x + c * 0.6, y + c * 0.15, c * 0.2, c * 0.2); } }
-      else if (e.kind === 'archer') { ctx.beginPath(); ctx.moveTo(x + c / 2, y + c * 0.12); ctx.lineTo(x + c * 0.88, y + c * 0.85); ctx.lineTo(x + c * 0.12, y + c * 0.85); ctx.closePath(); ctx.fill(); ctx.stroke(); }
-      else if (e.kind === 'monster') { ctx.fillStyle = '#3a1f2e'; ctx.beginPath(); ctx.arc(x + c / 2, y + c / 2, c * 0.38, 0, 7); ctx.fill(); ctx.fillStyle = '#ff4d4d'; ctx.fillRect(x + c * 0.3, y + c * 0.38, c * 0.12, c * 0.12); ctx.fillRect(x + c * 0.58, y + c * 0.38, c * 0.12, c * 0.12); }
-      else { ctx.fillRect(x + c * 0.18, y + c * 0.18, c * 0.64, c * 0.64); ctx.strokeRect(x + c * 0.18, y + c * 0.18, c * 0.64, c * 0.64); }
-      if (e.hp < e.maxHp && e.kind !== 'worker') {
-        const w = e.kind === 'base' ? c * 1.7 : c * 0.8, bx = e.kind === 'base' ? x - c * 0.35 : x + c * 0.1, by = e.kind === 'base' ? y - c * 0.8 : y - c * 0.05;
-        ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(bx, by, w, c * 0.1); ctx.fillStyle = e.hp / e.maxHp > 0.5 ? '#4ade80' : e.hp / e.maxHp > 0.25 ? '#facc15' : '#f87171'; ctx.fillRect(bx, by, w * e.hp / e.maxHp, c * 0.1);
-      }
-    }
-    ctx.lineWidth = Math.max(1, c * 0.05);
-    for (const sh of s.shots || []) {
-      ctx.strokeStyle = sh.owner < 0 ? 'rgba(255,80,80,.8)' : sh.ranged ? 'rgba(255,255,255,.75)' : 'rgba(255,230,120,.7)';
-      ctx.beginPath(); ctx.moveTo(sh.from[0] * c + c / 2, sh.from[1] * c + c / 2); ctx.lineTo(sh.to[0] * c + c / 2, sh.to[1] * c + c / 2); ctx.stroke();
-    }
+    if (!st.bg) st.bg = background(s, c, canvas.width, canvas.height);
+    drawSandbox(ctx, s, c, now, { bg: st.bg });
   }
 
   // ---- panels
@@ -201,7 +159,6 @@ export function initSandbox(root) {
   root.addEventListener('focusin', e => { if (e.target.id === 'sb-brain') fillBrains(); });
   addEventListener('resize', () => { st.bg = null; });
   const api = { st, start, panels, newMap: () => { $('#sb-result', root).hidden = true; } };
-  initMultiplayer($('#sb-mp', root), api);
   start();
   requestAnimationFrame(frame);
 }

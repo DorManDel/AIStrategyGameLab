@@ -44,11 +44,16 @@ export class Room {
         this.send(ws, { t: 'welcome', id: me.id, host: this.host() });
         this.roster();
         break;
-      case 'chat': {
+      case 'chat': {                                              // text, one of the site's stickers, or a GIPHY gif
         const text = clean(m.text, 300);
-        if (text) this.broadcast({ t: 'chat', from: me.id, name: me.name, text, at: Date.now() });
+        const sticker = typeof m.sticker === 'string' && /^[a-z0-9-]{1,24}$/.test(m.sticker) ? m.sticker : null;
+        const gif = typeof m.gif === 'string' && /^https:\/\/media[0-9]?\.giphy\.com\/[A-Za-z0-9/_.-]{1,200}$/.test(m.gif) ? m.gif : null;
+        if (text || sticker || gif) this.broadcast({ t: 'chat', from: me.id, name: me.name, text, sticker, gif, at: Date.now() });
         break;
       }
+      case 'avatar':                                              // a small picture (data URL), passed on, not stored
+        if (typeof m.data === 'string' && m.data.length <= 40000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.data)) this.broadcast({ t: 'avatar', from: me.id, data: m.data }, me.id);
+        break;
       case 'cfg': case 'start': case 'state': case 'end':          // only the host runs the game
         if (isHost) this.broadcast({ ...m, from: me.id }, me.id);
         break;

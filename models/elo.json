@@ -1,0 +1,12 @@
+{
+ "ratings": {
+  "rush": 581,
+  "random-valid": 800,
+  "turtle": 829,
+  "warlord": 1011,
+  "warlord-evo": 1256,
+  "model:sb3-rv-1m": 1256
+ },
+ "gamesPerPair": 12,
+ "date": "2026-12-31"
+}

@@ -12,7 +12,7 @@ import { T, FACTION_COLORS } from '../sandbox/sim.js';
 const KIT = new URL('../../assets/kaykit/', import.meta.url);
 const hash2 = (x, y) => { let h = (x * 374761393 + y * 668265263) >>> 0; h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-export async function createSandbox3D(container) {
+export async function createSandbox3D(container, opts = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -118,8 +118,12 @@ export async function createSandbox3D(container) {
   const keys = new Set();
   el.tabIndex = 0;
   el.addEventListener('contextmenu', e => e.preventDefault());
-  el.addEventListener('pointerdown', e => { el.focus(); drag = { x: e.clientX, y: e.clientY, turn: e.button === 2 || e.button === 1 || e.shiftKey }; el.setPointerCapture(e.pointerId); });
-  el.addEventListener('pointerup', e => { drag = null; try { el.releasePointerCapture(e.pointerId); } catch { /* already released */ } });
+  el.addEventListener('pointerdown', e => { el.focus(); drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, button: e.button, turn: e.button === 2 || e.button === 1 || e.shiftKey }; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointerup', e => {
+    // a click (no drag) picks a cell: used by Friends to select and command units
+    if (drag && opts.onPick && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 5) { const c = cellAt(e.clientX, e.clientY); if (c) opts.onPick(c[0], c[1], e, drag.button); }
+    drag = null; try { el.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+  });
   el.addEventListener('pointermove', e => {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
@@ -135,6 +139,15 @@ export async function createSandbox3D(container) {
   el.addEventListener('keyup', e => keys.delete(e.code));
   el.addEventListener('blur', () => keys.clear());
   el.addEventListener('dblclick', () => { topSaved = null; Object.assign(goal, { yaw: 0.6, pitch: 0.95, tx: 0, tz: 0, dist: Math.max(W, H) * 0.8 }); });
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitP = new THREE.Vector3();
+  function cellAt(cx, cy) {
+    const r = el.getBoundingClientRect();
+    ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    if (!ray.ray.intersectPlane(plane, hitP)) return null;
+    const x = Math.floor(hitP.x + W / 2), y = Math.floor(hitP.z + H / 2);
+    return x >= 0 && y >= 0 && x < W && y < H ? [x, y] : null;
+  }
   // top view: straight down on the whole map, like the 2D board; pressing it again goes back to the last view
   let topSaved = null;
   function top(on = !topSaved) {
@@ -196,14 +209,45 @@ export async function createSandbox3D(container) {
     renderer.render(scene, camera);
   }
 
+  const selGeo = new THREE.RingGeometry(0.32, 0.4, 24).rotateX(-Math.PI / 2), selMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const texCache = new Map();
+  let disc = null;
+  const discTexture = () => {
+    if (disc) return disc;
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill();
+    return (disc = new THREE.CanvasTexture(c));
+  };
+  function decorate({ selected, avatars }) {
+    for (const [id, u] of units) {
+      const on = !!selected?.has(id);
+      if (on && !u.sel) { u.sel = new THREE.Mesh(selGeo, selMat); u.sel.position.y = 0.03; u.root.add(u.sel); }
+      else if (!on && u.sel) { u.root.remove(u.sel); u.sel = null; }
+    }
+    for (const [id, v] of statics) {
+      const e = s.entities.find(x => x.id === id); if (!e || e.kind !== 'base') continue;
+      const src = avatars?.[e.owner] || null;
+      if (src === (v.avatarSrc || null)) continue;
+      if (v.avatar) { v.root.remove(v.avatar); v.avatar = null; }
+      v.avatarSrc = src;
+      if (!src) continue;
+      if (!texCache.has(src)) { const t = new THREE.TextureLoader().load(src); t.colorSpace = THREE.SRGBColorSpace; texCache.set(src, t); }
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: texCache.get(src), depthTest: false }));
+      sp.scale.set(1.1, 1.1, 1); sp.position.set(0, 3.1, 0); sp.renderOrder = 5;
+      const frameRing = new THREE.Sprite(new THREE.SpriteMaterial({ map: discTexture(), color: colorOf(e.owner), depthTest: false }));
+      frameRing.scale.set(1.28, 1.28, 1); frameRing.position.set(0, 3.1, 0); frameRing.renderOrder = 4;
+      const g = new THREE.Group(); g.add(frameRing, sp); v.root.add(g); v.avatar = g;
+    }
+  }
+
   function resize() {
     const w = container.clientWidth, h = Math.max(320, Math.round(w * 0.62));
     if (el.width !== Math.round(w * renderer.getPixelRatio())) { renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
   }
 
   return {
-    /** Call every animation frame with the current Sandbox state. */
-    update(state) {
+    /** Call every animation frame with the current Sandbox state. extra: { selected: Set of ids, avatars: { factionId: data URL } } */
+    update(state, extra = {}) {
       if (state !== s) {                                     // a new map: start over
         for (const u of units.values()) scene.remove(u.root);
         for (const v of statics.values()) scene.remove(v.root);
@@ -213,11 +257,13 @@ export async function createSandbox3D(container) {
       const key = s.terrain.join('');
       if (key !== terrainKey) { terrainKey = key; buildTerrain(); }
       if (s.tick !== lastTick) { lastTick = s.tick; sync(); }
+      decorate(extra);
       resize(); frame();
     },
     show(on) { el.style.display = on ? 'block' : 'none'; },
     /** Toggles the top view (or sets it with on = true / false); returns whether it is on. */
     top,
+    cellAt,
     dispose() { renderer.dispose(); el.remove(); },
   };
 }
