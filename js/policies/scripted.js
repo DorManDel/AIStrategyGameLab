@@ -7,6 +7,7 @@ import { own, baseOf, opponent, countKind } from '../core/game.js';
 import { manhattan } from '../pathfinding/astar.js';
 import { actionMask } from '../ai/actions.js';
 import { Rng, hashSeed } from '../core/rng.js';
+import { EXTRA_POLICIES } from './extra.js';
 
 /** First valid action of a priority list wins; WAIT otherwise. */
 function firstValid(mask, list) {
@@ -67,5 +68,8 @@ export const POLICIES = {
     },
   },
 };
+
+// Extension opponents outside Table 11 (Warlord): playable and usable in training, not part of the SRS evaluation.
+Object.assign(POLICIES, EXTRA_POLICIES);
 
 export const POLICY_IDS = Object.keys(POLICIES);

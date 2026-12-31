@@ -29,7 +29,8 @@ from export_sb3 import MODELS, export
 from strategy_env import StrategyEnv
 
 HERE = Path(__file__).resolve().parent
-OPPONENTS = ["random-valid", "rush", "turtle"]
+OPPONENTS = ["random-valid", "rush", "turtle"]          # SRS Table 11: the scorecard and the promotion rule
+EXTRA = "warlord"                                         # the harder extra opponent, reported but not in the rule
 TEST_SEEDS = list(range(20001, 20101))
 
 
@@ -145,6 +146,9 @@ def main() -> int:
     cand = scorecard(AsglPolicy(cand_file), seeds)
     best = scorecard(AsglPolicy(best_file), seeds) if best_file else None
     h2h = play(AsglPolicy(cand_file), f"file:{best_file.resolve()}", seeds) if best_file else None
+    cand["extra"] = {EXTRA: play(AsglPolicy(cand_file), EXTRA, seeds)}
+    if best:
+        best["extra"] = {EXTRA: play(AsglPolicy(best_file), EXTRA, seeds)}
 
     if best is None:
         promoted = True
@@ -174,7 +178,8 @@ def main() -> int:
     rows = [f"| {o} | {pct(cand['perOpponent'][o])} | {pct(best['perOpponent'][o]) if best else '-'} |" for o in OPPONENTS]
     summary([f"## Training round {name}", f"{a.steps:,} steps against {a.opponents}{' + self-play' if a.self_play else ''}; {len(seeds)} unseen test matches per opponent.",
              "", "| opponent | new model | current best |", "|---|---|---|", *rows,
-             f"| **mean** | **{pct(cand['mean'])}** | **{pct(best['mean']) if best else '-'}** |", "",
+             f"| **mean** | **{pct(cand['mean'])}** | **{pct(best['mean']) if best else '-'}** |",
+             f"| {EXTRA} (extra, not in the mean) | {pct(cand['extra'][EXTRA])} | {pct(best['extra'][EXTRA]) if best else '-'} |", "",
              f"Head to head, new model vs current best: {pct(h2h)} (win 1, draw 1/2, sides alternate)." if h2h is not None else "", "",
              f"**{'Promoted to models/ (' + record['file'] + ')' if promoted else 'Kept the current best: the new model did not win more.'}**"])
     return 0

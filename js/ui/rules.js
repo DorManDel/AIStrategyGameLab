@@ -99,7 +99,7 @@ export function initRules(root) {
       <div class="glass card">
         <h2>${icon('cpu')} Scripted opponents</h2>
         <p class="tiny dim">Fixed rule-based policies (Table 11): first valid action in the priority list wins. They use the same action space and executor as the agent and are not trained models.</p>
-        ${Object.values(POLICIES).map(p => `<div style="margin-top:8px"><b>${p.name}</b><p class="small" style="margin:2px 0 0">${p.description}</p></div>`).join('')}
+        ${Object.values(POLICIES).filter(p => !p.extension && !p.trained).map(p => `<div style="margin-top:8px"><b>${p.name}</b><p class="small" style="margin:2px 0 0">${p.description}</p></div>`).join('')}
       </div>
     </div>
   </div>`;
