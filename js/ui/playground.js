@@ -13,7 +13,7 @@ import {
 import { T } from '../core/map.js';
 import { astar, distanceField, neighbours, manhattan } from '../pathfinding/astar.js';
 import { applyStrategicAction } from '../ai/actions.js';
-import { sharing, setSharing, shareGame } from '../core/collect.js';
+import { sharing, setSharing, shareGame, humanName, addToTally } from '../core/collect.js';
 import { createRecorder, learnFromGame, learningOn, setLearning, learnState } from '../ai/learn-from-play.js';
 import { sfx, soundOn, setSound, wakeSound } from './sound.js';
 import { newRecord, recordAI, recordHuman, finishRecord, replayer, encodeRecord, decodeRecord } from '../core/replay.js';
@@ -57,7 +57,7 @@ export function initPlayground(root, app) {
     app.match = createMatch(cfg, st.seed, { controllers: st.spectator ? ['ai', 'ai'] : ['human', 'ai'] });
     app.policies = [st.spectator ? st.p1policy : null, st.opponent];
     stopReplay();
-    ui.rec = newRecord({ seed: st.seed, dynamic: st.dynamic, turnLimit: st.turnLimit || 200, controllers: app.match.players.map(p => p.controller), names: app.policies.slice() });
+    ui.rec = newRecord({ seed: st.seed, dynamic: st.dynamic, turnLimit: st.turnLimit || 200, controllers: app.match.players.map(p => p.controller), names: st.spectator ? app.policies.slice() : [humanName(), app.policies[1]] });
     Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null, multi: false, learned: null });
     ui.learnRec = !st.spectator && learningOn() ? createRecorder(app.match, 1, st.opponent) : null;
     if (ui.learnRec && app.match.active === 0) ui.learnRec.humanStart();
@@ -108,7 +108,10 @@ export function initPlayground(root, app) {
     refresh();
     if (s.result) {
       ui.running = false;
-      if (ui.rec && !ui.replay && !ui.rec.end) { finishRecord(ui.rec, s); saveRecent(ui.rec); }
+      if (ui.rec && !ui.replay && !ui.rec.end) {
+        finishRecord(ui.rec, s); saveRecent(ui.rec);
+        if (!app.settings.spectator) addToTally(app.policies[1], s.result.winner === 0 ? 'win' : s.result.winner < 0 ? 'draw' : 'loss', s.turn);
+      }
       if (ui.learnRec && !ui.replay) {
         const lr = ui.learnRec, T = lr.finish(); ui.learnRec = null; ui.learned = { pending: true };
         setTimeout(() => {

@@ -92,3 +92,27 @@ export async function shareGame(rec, code, kind) {
 export async function collectorStats() {
   try { const r = await fetch(`${COLLECTOR}/v1/stats`, { cache: 'no-cache' }); return r.ok ? r.json() : null; } catch { return null; }
 }
+
+// ---- leaderboard: an optional nickname for your shared games, and your own results kept in this browser
+const NICK = 'asgl.nick.v1', TALLY = 'asgl.tally.v1';
+/** The nickname as stored (letters, digits, - and _, at most 20), or ''. */
+export function nickname() { try { return localStorage.getItem(NICK) || ''; } catch { return ''; } }
+export function setNickname(n) {
+  const v = String(n || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20);
+  try { v ? localStorage.setItem(NICK, v) : localStorage.removeItem(NICK); } catch { /* storage unavailable */ }
+  return v;
+}
+/** The name a human player gets in a game record: 'human:<nickname>' when one is set, else null ('human'). */
+export function humanName() { const n = nickname(); return n ? `human:${n}` : null; }
+/** Your results per opponent in this browser: { [policyId]: { n, w, l, d, best } } (best: fewest turns to a win). */
+export function myTally() { try { return JSON.parse(localStorage.getItem(TALLY) || '{}'); } catch { return {}; } }
+export function addToTally(opponent, outcome, turn) {
+  const t = myTally(), r = (t[opponent] ??= { n: 0, w: 0, l: 0, d: 0, best: null });
+  r.n++; r[outcome === 'win' ? 'w' : outcome === 'loss' ? 'l' : 'd']++;
+  if (outcome === 'win' && (r.best == null || turn < r.best)) r.best = turn;
+  try { localStorage.setItem(TALLY, JSON.stringify(t)); } catch { /* storage unavailable */ }
+  return t;
+}
+export async function leaderboard() {
+  try { const r = await fetch(`${COLLECTOR}/v1/leaderboard`, { cache: 'no-cache' }); return r.ok ? r.json() : null; } catch { return null; }
+}

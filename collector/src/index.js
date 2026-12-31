@@ -1,5 +1,6 @@
 // Game collector for AI Strategy Game Lab (Cloudflare Worker + D1).
 //   POST /v1/games   {code, kind, names:[p0,p1], winner, turn, client}   from the site, only with the player's consent
+//   GET  /v1/leaderboard   human players ('human' or 'human:<nickname>') per opponent
 //   GET  /v1/stats   counts and win rates per pairing (public, aggregate only)
 //   GET  /v1/games?after=<id>&limit=<n>   new games for the nightly training job (Authorization: Bearer READ_KEY)
 // Stores the replay code and its summary, nothing else: no IP, no name. The nightly job replays every code and
@@ -49,7 +50,17 @@ export default {
     if (req.method === 'GET' && url.pathname === '/') {
       const row = await env.DB.prepare("SELECT n FROM counts WHERE k = 'games'").first();
       return json({ service: 'AI Strategy Game Lab game collector', status: 'ok', games: row?.n ?? 0,
-        site: 'https://dormandel.github.io/AIStrategyGameLab/', endpoints: ['POST /v1/games', 'GET /v1/stats'] }, 200, origin);
+        site: 'https://dormandel.github.io/AIStrategyGameLab/', endpoints: ['POST /v1/games', 'GET /v1/stats', 'GET /v1/leaderboard'] }, 200, origin);
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/leaderboard') {
+      // human players' results per opponent, from the small pairs table (names 'human' or 'human:<nickname>'), cached a minute
+      const cache = caches.default, key = new Request(url.origin + '/v1/leaderboard');
+      const hit = await cache.match(key);
+      if (hit) { const body = await hit.text(); return new Response(body, { headers: { 'Content-Type': 'application/json', ...cors(origin) } }); }
+      const rows = await env.DB.prepare("SELECT p0, p1, n, w0, w1 FROM pairs WHERE p0 LIKE 'human%' OR p1 LIKE 'human%' ORDER BY n DESC LIMIT 500").all();
+      const body = JSON.stringify({ pairs: rows.results });
+      await cache.put(key, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' } }));
+      return new Response(body, { headers: { 'Content-Type': 'application/json', ...cors(origin) } });
     }
     if (req.method === 'GET' && url.pathname === '/v1/stats') {
       // answered from the counter tables and cached for a minute at the edge

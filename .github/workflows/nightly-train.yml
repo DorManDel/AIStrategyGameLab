@@ -9,7 +9,7 @@ on:
     inputs:
       steps:
         description: "training steps"
-        default: "400000"
+        default: "1500000"
       minutes:
         description: "time limit for training, minutes"
         default: "150"
@@ -55,7 +55,7 @@ jobs:
         working-directory: python
         run: >
           python auto_train.py
-          --steps "${{ inputs.steps || '400000' }}"
+          --steps "${{ inputs.steps || '1500000' }}"
           --max-minutes "${{ inputs.minutes || '150' }}"
           --opponents "${{ inputs.opponents || 'random-valid,rush,turtle,warlord' }}"
           --envs 4

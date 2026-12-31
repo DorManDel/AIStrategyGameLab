@@ -658,3 +658,20 @@ tr.win td { background: rgba(52,211,153,.06); }
 .welcome .w-tile { text-align: left; padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255,255,255,.03); cursor: pointer; color: inherit; font: inherit; display: flex; flex-direction: column; gap: 6px; }
 .welcome .w-tile:hover { border-color: var(--purple); background: var(--purple-bg); }
 .welcome .w-tile b { font-size: 15px; display: flex; gap: 6px; align-items: center; } .welcome .w-tile svg { width: 16px; height: 16px; color: var(--purple); }
+
+/* nightly progress chart (js/ui/progress-chart.js) */
+.pc-wrap { position: relative; margin-top: 6px; }
+.pc-svg { width: 100%; max-width: 760px; height: auto; display: block; overflow: visible; }
+.pc-axis { fill: var(--text-3); font-size: 11px; }
+.pc-label { fill: var(--text-2); font-size: 11px; }
+.pc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-2); }
+.pc-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.pc-legend i.ring { background: none; border: 1.5px solid var(--text); border-radius: 50%; }
+.pc-tip { position: absolute; top: 28px; width: 220px; padding: 8px 10px; border-radius: 10px; background: var(--panel-solid); border: 1px solid var(--panel-hi); font-size: 12px; color: var(--text); pointer-events: none; line-height: 1.45; }
+.sb-3d-btn { right: 52px !important; min-width: 40px; font-weight: 700; }
+.sb-gl { display: block; width: 100%; touch-action: none; cursor: grab; }
+.sb-gl:active { cursor: grabbing; }
+.lb-ladder { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.lb-step { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 8px 40px; position: relative; border-radius: 10px; background: var(--panel-hi); border: 1px solid transparent; }
+.lb-step.won { border-color: rgba(255, 194, 61, .45); }
+.lb-medal { position: absolute; left: 10px; top: 9px; font-size: 16px; color: var(--text-3); font-weight: 700; }

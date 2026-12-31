@@ -17,7 +17,7 @@ export function initSandbox(root) {
     <div class="row"><span class="tag" style="background:rgba(255,194,61,.15);color:var(--gold)">Outside the SRS</span></div>
   </div>
   <div class="sb-grid">
-    <div class="glass sb-board-wrap"><button class="btn icon fs-btn" id="sb-fs" aria-label="Full screen" data-tip="Full screen. Esc to leave">${icon('expand')}</button><canvas id="sb-canvas"></canvas><div class="sb-result" id="sb-result" hidden></div></div>
+    <div class="glass sb-board-wrap"><button class="btn icon fs-btn" id="sb-fs" aria-label="Full screen" data-tip="Full screen. Esc to leave">${icon('expand')}</button><button class="btn small fs-btn sb-3d-btn" id="sb-3d" data-tip="3D view with knights, peasants and castles (drag to turn, wheel to zoom)">3D</button><canvas id="sb-canvas"></canvas><div class="sb-result" id="sb-result" hidden></div></div>
     <div class="sb-side">
       <div class="glass card">
         <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -156,13 +156,28 @@ export function initSandbox(root) {
       while (st.acc >= 1 && n < 60) { step(st.s); st.acc -= 1; n++; if (st.s.result) { finished(); break; } }
       if (n) panels();
     }
-    render(now);
+    if (st.use3d && st.g3) st.g3.update(st.s); else render(now);
+  }
+
+  async function toggle3D() {
+    st.use3d = !st.use3d;
+    $('#sb-3d', root).classList.toggle('active', st.use3d);
+    $('#sb-3d', root).textContent = st.use3d ? '2D' : '3D';
+    if (st.use3d && !st.g3) {
+      $('#sb-3d', root).disabled = true;
+      try { st.g3 = await (await import('./sandbox-3d.js')).createSandbox3D(canvas.parentElement); }
+      catch (err) { st.use3d = false; console.error(err); $('#sb-3d', root).textContent = '3D'; }
+      $('#sb-3d', root).disabled = false;
+    }
+    canvas.style.display = st.use3d ? 'none' : '';
+    st.g3?.show(st.use3d);
   }
 
   root.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'sb-play') { st.running = !st.running; panels(); }
     if (b.id === 'sb-new') start();
+    if (b.id === 'sb-3d') toggle3D();
     if (b.id === 'sb-fs') { const w = canvas.parentElement; if (document.fullscreenElement) document.exitFullscreen?.(); else w.requestFullscreen?.(); }
   });
   root.addEventListener('change', e => { if (['sb-n', 'sb-mode', 'sb-brain', 'sb-who'].includes(e.target.id)) start(); });
