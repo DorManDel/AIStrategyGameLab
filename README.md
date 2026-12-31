@@ -98,6 +98,13 @@ and is promoted only if it scores more than 55% there (the best model scores 55%
 points of mean win rate against the scripted opponents. `--time-cost` changes r_time, one of the configurable
 reward parameters of SRS Table 10; the default stays the config value (-0.01). The rules and the reward formula are
 unchanged.
+
+**Imitation of your play.** A human phase is a set of orders to single units, so each one is labelled with the
+closest of the 10 actions (`js/ai/imitate.js`: attack the Base > attack units > Barracks > Tower > Soldier > Worker >
+gather > Soldiers sent home = DEFEND; no orders = WAIT; plain moves elsewhere are left out). In the browser, your
+personal model trains on those phases at the end of each match with the TD loss plus DQfD's large-margin loss, so it
+leans towards what you did; the nightly round puts them in the replay buffer as demonstrations (TD loss only).
+Labelling data changes no rule.
 `tests.yml` runs the JS tests on every push.
 
 ## Training center, orders, sound

@@ -60,6 +60,7 @@ export function initPlayground(root, app) {
     ui.rec = newRecord({ seed: st.seed, dynamic: st.dynamic, turnLimit: st.turnLimit || 200, controllers: app.match.players.map(p => p.controller), names: app.policies.slice() });
     Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null, multi: false, learned: null });
     ui.learnRec = !st.spectator && learningOn() ? createRecorder(app.match, 1, st.opponent) : null;
+    if (ui.learnRec && app.match.active === 0) ui.learnRec.humanStart();
     app.bus.emit('match', app.match);
     if (st.spectator) { ui.running = true; scheduleAI(500); }
     refresh(); renderReplay();
@@ -132,6 +133,7 @@ export function initPlayground(root, app) {
     const snap = snapshot();
     ui.recapFrom = s.events.length; ui.orderEnds = [];
     if (ui.rec) recordHuman(ui.rec, s.active, ui.phaseCmds.map(x => x.cmd));
+    if (ui.learnRec) ui.learnRec.humanEnd(ui.phaseCmds.map(x => x.cmd));
     sfx('phase'); endPhase(s);
     Object.assign(ui, { notice: null, mode: 'auto', phaseCmds: [], sel: [], touchPreview: -1 });
     afterPhase(snap);
@@ -158,6 +160,7 @@ export function initPlayground(root, app) {
     app.bus.emit('decision', { player: p, ...ui.lastAI[p] });
     endPhase(s);
     ui.aiBusy = false;
+    if (ui.learnRec && !s.result && s.players[s.active].controller === 'human') ui.learnRec.humanStart();
     if (!app.settings.spectator) buildRecap(s, p);
     afterPhase(snap);
     if (s.result) return;
@@ -691,7 +694,7 @@ export function initPlayground(root, app) {
           <label class="btn small" data-tip="Open a .asglr replay file">Open file<input type="file" id="pg-rp-file" accept=".asglr,.txt" hidden></label>
         </div>`;
     }
-    html += `<label class="toggle tiny" data-tip="When you play against a trained model, the model trains on its own decisions in that game at the end of the match and is kept in this browser as 'Browser DQN' (Your model)."><input type="checkbox" id="pg-learn"${learningOn() ? ' checked' : ''}>Every game I play teaches the model (${learnState().games} so far)</label>`;
+    html += `<label class="toggle tiny" data-tip="At the end of each match you play, your personal model ('Browser DQN', Your model) trains on the opponent's decisions and on your own phases, each labelled with the closest of the 10 actions, so it also learns to play like you. Kept in this browser."><input type="checkbox" id="pg-learn"${learningOn() ? ' checked' : ''}>Every game I play teaches the model (${learnState().games} so far)</label>`;
     html += `<label class="toggle tiny" data-tip="Off by default. Sends each finished game's replay code, who played and the result to the project's collector for training and evaluation. No name, account or IP is stored."><input type="checkbox" id="pg-share"${sharing() ? ' checked' : ''}>Share my finished games with the project</label>`;
     const list = recent();
     if (list.length) {
@@ -940,7 +943,7 @@ export function initPlayground(root, app) {
     if (!L) return '';
     if (L.pending) return `<p class="small">${icon('cpu')} Your model is learning from this game…</p>`;
     if (L.error) return `<p class="small" style="color:var(--bad)">Learning from this game failed: ${esc(L.error)}</p>`;
-    return `<p class="small" style="color:var(--good)">${icon('cpu')} <b>Your model learned from this game</b>: ${L.decisions} decisions of ${esc(L.base)}, ${L.updates} training steps (${L.games} game${L.games === 1 ? '' : 's'} so far). Pick <b>Browser DQN</b> as the opponent to play the improved model.</p>`;
+    return `<p class="small" style="color:var(--good)">${icon('cpu')} <b>Your model learned from this game</b>: ${L.decisions - (L.yours || 0)} decisions of the opponent and ${L.yours || 0} of your own phases (to imitate you), ${L.updates} training steps (${L.games} game${L.games === 1 ? '' : 's'} so far). Pick <b>Browser DQN</b> as the opponent to play the improved model.</p>`;
   }
 
   function renderBanner(s) {
