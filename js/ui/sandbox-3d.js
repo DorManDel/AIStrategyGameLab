@@ -1,6 +1,7 @@
 // 3D view of the Sandbox (outside the SRS): the same KayKit models as the Playground's 3D board (CC0, Kay Lousberg).
 // Knights are soldiers and archers, peasants are workers, darkened red barbarians are the horde; castles and towers
-// carry their army's colour on a banner and a ring. Left-drag moves the map, right-drag turns it, wheel zooms,
+// carry their army's colour on a banner and a ring. As on the Playground's 3D board: drag moves the map,
+// Shift+drag (or the middle/right button) turns it, wheel zooms;
 // WASD/arrows move, Q/E turn, double-click resets. Loaded only when the 3D button is pressed.
 
 import * as THREE from 'three';
@@ -110,23 +111,24 @@ export async function createSandbox3D(container) {
   }
   const play = (u, name) => { if (u.cur === name || !u.act[name]) return; u.act[u.cur]?.fadeOut(0.15); u.act[name].reset().fadeIn(0.15).play(); u.cur = name; };
 
-  // ---- camera, as in strategy games: left-drag moves the map, right-drag (or Shift+drag) turns it, wheel zooms,
+  // ---- camera, as on the Playground's 3D board: drag moves the map, Shift+drag (or middle/right button) turns it, wheel zooms,
   // WASD / arrow keys move, Q/E turn. The camera eases towards its goal every frame.
   const cam = { yaw: 0.6, pitch: 0.95, dist: 40, tx: 0, tz: 0 }, goal = { ...cam };
   let drag = null;
   const keys = new Set();
   el.tabIndex = 0;
   el.addEventListener('contextmenu', e => e.preventDefault());
-  el.addEventListener('pointerdown', e => { el.focus(); drag = { x: e.clientX, y: e.clientY, turn: e.button === 2 || e.shiftKey }; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointerdown', e => { el.focus(); drag = { x: e.clientX, y: e.clientY, turn: e.button === 2 || e.button === 1 || e.shiftKey }; el.setPointerCapture(e.pointerId); });
   el.addEventListener('pointerup', e => { drag = null; try { el.releasePointerCapture(e.pointerId); } catch { /* already released */ } });
   el.addEventListener('pointermove', e => {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
-    if (drag.turn) { goal.yaw -= dx * 0.008; goal.pitch = Math.max(0.35, Math.min(1.5, goal.pitch + dy * 0.006)); return; }
-    // move the point under the cursor with it: scale by distance, along the camera's ground axes
-    const k = goal.dist / Math.max(300, el.clientHeight) * 1.6, c = Math.cos(goal.yaw), sn = Math.sin(goal.yaw);
-    goal.tx -= (dx * c - dy * sn) * k * 0.9; goal.tz -= (-dx * sn - dy * c) * k * 0.9;
-    goal.tx = Math.max(-W / 2, Math.min(W / 2, goal.tx)); goal.tz = Math.max(-H / 2, Math.min(H / 2, goal.tz));
+    if (drag.turn) { goal.yaw -= dx * 0.008; goal.pitch = Math.max(0.22, Math.min(1.5, goal.pitch + dy * 0.005)); return; }
+    // the same pan as the Playground's 3D board (three-view.js pan): the ground follows the pointer
+    const k = (0.83 * cam.dist) / Math.max(1, el.clientHeight), ky = k / Math.max(0.35, Math.sin(cam.pitch));
+    const c = Math.cos(cam.yaw), sn = Math.sin(cam.yaw);
+    goal.tx = Math.max(-W / 2, Math.min(W / 2, goal.tx - c * dx * k - sn * dy * ky));
+    goal.tz = Math.max(-H / 2, Math.min(H / 2, goal.tz + sn * dx * k - c * dy * ky));
   });
   el.addEventListener('wheel', e => { e.preventDefault(); goal.dist = Math.max(6, Math.min(90, goal.dist * (e.deltaY > 0 ? 1.12 : 0.89))); }, { passive: false });
   el.addEventListener('keydown', e => { if (/^(Arrow|Key[WASDQE])/.test(e.code)) { keys.add(e.code); e.preventDefault(); } });

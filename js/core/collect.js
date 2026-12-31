@@ -116,3 +116,13 @@ export function addToTally(opponent, outcome, turn) {
 export async function leaderboard() {
   try { const r = await fetch(`${COLLECTOR}/v1/leaderboard`, { cache: 'no-cache' }); return r.ok ? r.json() : null; } catch { return null; }
 }
+
+/** Sends a bug report or an idea from the Report button. Returns { ok, id } or { ok: false, error }. */
+export async function sendFeedback({ type, text, page, replay }) {
+  try {
+    const r = await fetch(`${COLLECTOR}/v1/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, text, page: page || null, replay: replay || null, client: clientId() }) });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true, id: j.id } : { ok: false, error: j.error || `HTTP ${r.status}` };
+  } catch (e) { return { ok: false, error: 'offline' }; }
+}

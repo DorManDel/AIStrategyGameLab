@@ -62,6 +62,7 @@ if (initial && initial !== 'playground') await show(initial);
 addEventListener('hashchange', () => show(location.hash.slice(1)));
 // games that could not be shared earlier are sent when the collector answers again
 setTimeout(() => flushQueue(), 4000); setInterval(() => flushQueue(), 6 * 60 * 1000);
+import('./ui/feedback.js').then(m => m.initFeedback(app)).catch(() => {});
 
 // First visit: a short welcome with the four main ways to use the site (?welcome shows it again).
 const qs = new URLSearchParams(location.search);

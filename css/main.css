@@ -675,3 +675,9 @@ tr.win td { background: rgba(52,211,153,.06); }
 .lb-step { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 8px 40px; position: relative; border-radius: 10px; background: var(--panel-hi); border: 1px solid transparent; }
 .lb-step.won { border-color: rgba(255, 194, 61, .45); }
 .lb-medal { position: absolute; left: 10px; top: 9px; font-size: 16px; color: var(--text-3); font-weight: 700; }
+.fb-fab { position: fixed; right: 14px; bottom: 14px; z-index: 50; border-radius: 999px; padding: 8px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.4); background: var(--panel-solid); }
+.fb-fab span { margin-left: 4px; }
+@media (max-width: 700px) { .fb-fab span { display: none; } }
+.fb-dlg { max-width: 520px; width: calc(100% - 32px); color: var(--text); border: 1px solid var(--panel-hi); border-radius: 16px; padding: 18px; background: var(--panel-solid); }
+.fb-dlg::backdrop { background: rgba(0,0,0,.55); }
+.fb-dlg textarea { width: 100%; resize: vertical; font: inherit; }

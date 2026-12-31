@@ -17,7 +17,7 @@ export function initSandbox(root) {
     <div class="row"><span class="tag" style="background:rgba(255,194,61,.15);color:var(--gold)">Outside the SRS</span></div>
   </div>
   <div class="sb-grid">
-    <div class="glass sb-board-wrap"><button class="btn icon fs-btn" id="sb-fs" aria-label="Full screen" data-tip="Full screen. Esc to leave">${icon('expand')}</button><button class="btn small fs-btn sb-3d-btn" id="sb-3d" data-tip="3D view with knights, peasants and castles. Left-drag: move · right-drag: turn · wheel: zoom · WASD/arrows · Q/E · double-click: reset">3D</button><canvas id="sb-canvas"></canvas><div class="sb-result" id="sb-result" hidden></div></div>
+    <div class="glass sb-board-wrap"><button class="btn icon fs-btn" id="sb-fs" aria-label="Full screen" data-tip="Full screen. Esc to leave">${icon('expand')}</button><button class="btn small fs-btn sb-3d-btn" id="sb-3d" data-tip="3D view with knights, peasants and castles. Drag: move · Shift+drag or right-drag: turn · wheel: zoom · WASD/arrows · Q/E · double-click: reset">3D</button><canvas id="sb-canvas"></canvas><div class="sb-result" id="sb-result" hidden></div></div>
     <div class="sb-side">
       <div class="glass card">
         <div class="row" style="gap:8px;flex-wrap:wrap">

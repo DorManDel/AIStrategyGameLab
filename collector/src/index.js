@@ -47,10 +47,37 @@ export default {
       return json({ id: r.meta.last_row_id }, 201, origin);
     }
 
+    if (req.method === 'POST' && url.pathname === '/v1/feedback') {
+      if (!ORIGINS.includes(origin)) return json({ error: 'origin' }, 403, origin);
+      let f;
+      try { f = await req.json(); } catch { return json({ error: 'json' }, 400, origin); }
+      const text = typeof f.text === 'string' ? f.text.trim() : '';
+      const ok = ['bug', 'idea', 'other'].includes(f.type) && text.length >= 3 && text.length <= 2000
+        && (f.page == null || (typeof f.page === 'string' && /^[a-z0-9-]{1,30}$/.test(f.page)))
+        && (f.replay == null || (typeof f.replay === 'string' && f.replay.length <= MAX_CODE && /^[A-Za-z0-9_-]+$/.test(f.replay)))
+        && (f.client == null || (typeof f.client === 'string' && /^[a-z0-9]{6,32}$/.test(f.client)));
+      if (!ok) return json({ error: 'invalid' }, 400, origin);
+      const total = await env.DB.prepare("SELECT n FROM counts WHERE k = 'feedback'").first();
+      if ((total?.n ?? 0) >= 5000) return json({ error: 'full' }, 507, origin);
+      const [r] = await env.DB.batch([
+        env.DB.prepare('INSERT INTO feedback (at, type, text, page, replay, client) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(new Date().toISOString(), f.type, text, f.page ?? null, f.replay ?? null, f.client ?? null),
+        env.DB.prepare("INSERT INTO counts (k, n) VALUES ('feedback', 1) ON CONFLICT(k) DO UPDATE SET n = n + 1"),
+      ]);
+      return json({ id: r.meta.last_row_id }, 201, origin);
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/feedback') {
+      // private: read with the read key or 'npx wrangler d1 execute asgl-games --remote --command "SELECT * FROM feedback"'; never shown on the site
+      if (!env.READ_KEY || req.headers.get('Authorization') !== `Bearer ${env.READ_KEY}`) return json({ error: 'key' }, 401, origin);
+      const after = Math.max(0, parseInt(url.searchParams.get('after') || '0', 10) || 0);
+      const rows = await env.DB.prepare('SELECT id, at, type, text, page, replay, status FROM feedback WHERE id > ? ORDER BY id LIMIT 200').bind(after).all();
+      return json({ feedback: rows.results }, 200, origin);
+    }
+
     if (req.method === 'GET' && url.pathname === '/') {
       const row = await env.DB.prepare("SELECT n FROM counts WHERE k = 'games'").first();
       return json({ service: 'AI Strategy Game Lab game collector', status: 'ok', games: row?.n ?? 0,
-        site: 'https://dormandel.github.io/AIStrategyGameLab/', endpoints: ['POST /v1/games', 'GET /v1/stats', 'GET /v1/leaderboard'] }, 200, origin);
+        site: 'https://dormandel.github.io/AIStrategyGameLab/', endpoints: ['POST /v1/games', 'GET /v1/stats', 'GET /v1/leaderboard', 'POST /v1/feedback'] }, 200, origin);
     }
     if (req.method === 'GET' && url.pathname === '/v1/leaderboard') {
       // human players' results per opponent, from the small pairs table (names 'human' or 'human:<nickname>'), cached a minute

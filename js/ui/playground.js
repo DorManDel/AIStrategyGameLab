@@ -47,6 +47,7 @@ export function initPlayground(root, app) {
     running: false, lastAI: [null, null], showRoutes: true, pointerType: 'mouse', cam: makeCamera(Number(new URLSearchParams(location.search).get('turn')) || 0), layout: null, camT: 0,
     phaseCmds: [], recap: null, recapFrom: 0, tutStep: -1,
   };
+  app.currentReplayCode = async () => (ui.rec ? encodeRecord(ui.rec) : null);   // for the Report button
   app.pg = ui;
 
   // ------------------------------------------------------------------ match lifecycle
