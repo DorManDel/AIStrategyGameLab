@@ -24,6 +24,7 @@ const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 /**
  * @param o.factions 2-6, o.mode 'ffa' | 'teams' | 'coop', o.seed, o.personalities optional array
+ * @param o.brains optional array: per army null or a commander { name, decide(s, f, costs) -> action 0-9 } (brain.js)
  */
 export function createSandbox(o = {}) {
   const n = Math.max(2, Math.min(6, o.factions || 4)), seed = o.seed ?? 1, rng = new Rng(seed * 2654435761);
@@ -58,7 +59,8 @@ export function createSandbox(o = {}) {
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const x = bx + dx, y = by + dy; if (x >= 0 && y >= 0 && x < W && y < H) terrain[y * W + x] = T.GRASS; }
     const team = mode === 'ffa' ? i : mode === 'teams' ? i % 2 : 0;
     factions.push({ id: i, name: FACTION_NAMES[i], color: FACTION_COLORS[i], team, personality: o.personalities?.[i] || pers[rng.int(pers.length)],
-      gold: 200, alive: true, kills: 0, lost: 0, trained: 0, harvested: 0, base: { x: bx, y: by }, attacking: false, outAt: null });
+      gold: 200, alive: true, kills: 0, lost: 0, trained: 0, harvested: 0, base: { x: bx, y: by }, attacking: false, outAt: null,
+      brain: o.brains?.[i] || null, income: 0, incomeAcc: 0, lastAction: null });
     // two gold mines near each base, so every army can start
     for (let m = 0; m < 2; m++) {
       const ma = a + Math.PI + (m ? 0.9 : -0.9), mx = Math.round(bx + Math.cos(ma) * 4), my = Math.round(by + Math.sin(ma) * 4);
@@ -66,7 +68,8 @@ export function createSandbox(o = {}) {
     }
   }
   for (let k = 0; k < n * 2 + 2; k++) { const x = 3 + rng.int(W - 6), y = 3 + rng.int(H - 6); if (terrain[y * W + x] === T.GRASS) { terrain[y * W + x] = T.GOLD; gold[y * W + x] = 2500; } }
-  const s = { W, H, terrain, gold, factions, mode, tick: 0, nextId: 1, entities: [], log: [], rng, result: null, wave: 0, horde: mode === 'coop' };
+  const s = { W, H, terrain, gold, factions, mode, tick: 0, nextId: 1, entities: [], log: [], rng, result: null, wave: 0, horde: mode === 'coop',
+    goldStart: gold.reduce((a, g) => a + g, 0), rockShare: terrain.filter(t => t === T.ROCK || t === T.WATER).length / (W * H) };
   for (const f of factions) {
     add(s, { kind: 'base', owner: f.id, x: f.base.x, y: f.base.y, ...S.base });
     for (let k = 0; k < 3; k++) spawnNear(s, f.id, 'worker', f.base.x, f.base.y);
@@ -129,6 +132,8 @@ export function step(s) {
     const base = mine.find(e => e.kind === 'base');
     const workers = mine.filter(e => e.kind === 'worker').length, army = mine.filter(e => e.kind === 'soldier' || e.kind === 'archer');
     const towers = mine.filter(e => e.kind === 'tower').length;
+    if (s.tick % 10 === 0) { f.income = f.incomeAcc; f.incomeAcc = 0; }
+    if (f.brain) { if (s.tick % 3 === 0) commanded(s, f, base, occ); continue; }
     if (s.tick % 3 === 0) {
       if (workers < P.workers && f.gold >= U.worker.cost) { f.gold -= U.worker.cost; if (spawnNear(s, f.id, 'worker', base.x, base.y)) f.trained++; }
       else if (towers < P.towers && f.gold >= S.tower.cost && army.length >= 2) {
@@ -214,7 +219,7 @@ function hit(s, a, b) {
 function worker(s, e, occ, mineField, fieldTo) {
   const f = s.factions[e.owner], b = f.base;
   if (e.carry >= 10) {
-    if (dist(e, b) <= 1) { f.gold += e.carry; f.harvested += e.carry; e.carry = 0; }
+    if (dist(e, b) <= 1) { f.gold += e.carry; f.harvested += e.carry; f.incomeAcc += e.carry; e.carry = 0; }
     else stepAlong(s, e, fieldTo('home' + f.id, [b.y * s.W + b.x]), occ);
     return;
   }
@@ -228,6 +233,21 @@ function worker(s, e, occ, mineField, fieldTo) {
     }
   }
   stepAlong(s, e, mineField, occ);
+}
+
+/** A trained model's decision for its army (brain.js), turned into Sandbox terms. */
+const BRAIN_NAMES = ['waits', 'trains a worker', 'trains a fighter', '', 'builds a tower', '', 'attacks the nearest enemies', 'marches on the nearest castle', 'defends its castle', 'retreats'];
+function commanded(s, f, base, occ) {
+  const costs = { worker: U.worker.cost, soldier: U.soldier.cost, tower: S.tower.cost };
+  const a = f.brain.decide(s, f, costs);
+  if (a === 1 && f.gold >= U.worker.cost) { f.gold -= U.worker.cost; if (spawnNear(s, f.id, 'worker', base.x, base.y)) f.trained++; }
+  else if (a === 2) { const kind = s.rng.next() < 0.35 ? 'archer' : 'soldier'; if (f.gold >= U[kind].cost) { f.gold -= U[kind].cost; if (spawnNear(s, f.id, kind, base.x, base.y)) f.trained++; } }
+  else if (a === 4 && f.gold >= S.tower.cost) {
+    const ang = s.rng.next() * Math.PI * 2, tx = Math.round(base.x + Math.cos(ang) * 3), ty = Math.round(base.y + Math.sin(ang) * 3);
+    if (passable(s, tx, ty) && !occ.has(ty * s.W + tx)) { f.gold -= S.tower.cost; occ.set(ty * s.W + tx, add(s, { kind: 'tower', owner: f.id, x: tx, y: ty, ...S.tower })); note(s, `${f.name} (${f.brain.name}) built a tower.`, f.color); }
+  } else if ((a === 6 || a === 7) && !f.attacking) { f.attacking = true; note(s, `${f.name} (${f.brain.name}) ${BRAIN_NAMES[a]}.`, f.color); }
+  else if ((a === 8 || a === 9) && f.attacking) { f.attacking = false; note(s, `${f.name} (${f.brain.name}) ${BRAIN_NAMES[a]}.`, f.color); }
+  f.lastAction = a;
 }
 
 export function summary(s) {

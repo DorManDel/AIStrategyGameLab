@@ -3,6 +3,9 @@
 
 import { $, icon, esc } from './dom.js';
 import { createSandbox, step, summary, T, PERSONALITIES } from '../sandbox/sim.js';
+import { modelBrain } from '../sandbox/brain.js';
+import { POLICIES } from '../policies/scripted.js';
+import { MLP } from '../ai/nn.js';
 
 const SPEEDS = [[1, 'Slow'], [3, 'Normal'], [8, 'Fast'], [25, 'Very fast']];
 
@@ -22,6 +25,10 @@ export function initSandbox(root) {
           <label class="small">Mode <select class="input" id="sb-mode"><option value="ffa">Every one for itself</option><option value="teams">Two teams</option><option value="coop">All together vs the horde</option></select></label>
           <label class="small">Speed <select class="input" id="sb-speed">${SPEEDS.map(([v, n], i) => `<option value="${v}"${i === 1 ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
         </div>
+        <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">
+          <label class="small" data-tip="A model trained on the assignment's game commands armies here. It sees the closest version of its 41 features and its 10 actions become Sandbox decisions; it never trained in this world, so expect its style more than its full strength.">Trained model commands <select class="input" id="sb-brain"><option value="">no army</option></select></label>
+          <label class="small">which <select class="input" id="sb-who"><option value="first">Blue</option><option value="half">every second army</option><option value="all">all armies</option></select></label>
+        </div>
         <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">
           <button class="btn primary" id="sb-play">${icon('pause')}Pause</button>
           <button class="btn" id="sb-new">${icon('restart')}New map</button>
@@ -37,10 +44,23 @@ export function initSandbox(root) {
   const canvas = $('#sb-canvas', root), ctx = canvas.getContext('2d');
   const st = { s: null, running: true, acc: 0, last: 0, games: 0, wins: {}, loopT: null, visible: false, seed: 1 + Math.floor(Math.random() * 99999) };
 
+  function fillBrains() {
+    const sel = $('#sb-brain', root), cur = sel.value;
+    const models = Object.entries(POLICIES).filter(([, p]) => p.trained && p.json);
+    sel.innerHTML = `<option value="">no army</option>` + models.map(([id, p]) => `<option value="${esc(id)}"${id === cur ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+  }
+
   function start() {
     clearTimeout(st.loopT);
     st.seed++;
-    st.s = createSandbox({ factions: +$('#sb-n', root).value, mode: $('#sb-mode', root).value, seed: st.seed });
+    fillBrains();
+    const n = +$('#sb-n', root).value, id = $('#sb-brain', root).value, who = $('#sb-who', root).value, pol = POLICIES[id];
+    let brains = null;
+    if (pol?.json) {
+      const net = MLP.fromJSON(pol.json), b = modelBrain(pol.name, f => net.predict(Float32Array.from(f)));
+      brains = Array.from({ length: n }, (_, i) => (who === 'all' || (who === 'half' && i % 2 === 0) || i === 0 ? b : null));
+    }
+    st.s = createSandbox({ factions: n, mode: $('#sb-mode', root).value, seed: st.seed, brains });
     st.bg = null; $('#sb-result', root).hidden = true;
     render(); panels();
   }
@@ -110,7 +130,7 @@ export function initSandbox(root) {
     const mode = { ffa: 'every one for itself', teams: 'two teams', coop: 'all together vs the horde' }[s.mode];
     $('#sb-stat', root).innerHTML = `Tick <b>${s.tick}</b> · ${mode}${s.horde ? ` · wave <b>${s.wave}</b> · ${s.entities.filter(e => e.owner < 0).length} monsters` : ''} · games watched: ${st.games}${Object.keys(st.wins).length ? ' · wins: ' + Object.entries(st.wins).map(([k, v]) => `${esc(k)} ${v}`).join(', ') : ''}`;
     $('#sb-table', root).innerHTML = `<tr><th>Army</th><th>Style</th>${s.mode === 'teams' ? '<th>Team</th>' : ''}<th>Gold</th><th>Workers</th><th>Army</th><th>Kills</th><th>Castle</th></tr>` +
-      rows.map(f => `<tr style="${f.alive ? '' : 'opacity:.45'}"><td><span style="color:${f.color}">■</span> ${f.name}</td><td>${PERSONALITIES[f.personality].name}</td>${s.mode === 'teams' ? `<td>${f.team + 1}</td>` : ''}<td>${f.gold}</td><td>${f.workers}</td><td>${f.army}${f.towers ? ` +${f.towers}T` : ''}</td><td>${f.kills}</td><td>${f.alive ? Math.max(0, Math.round(f.baseHp / 6)) + '%' : 'fallen'}</td></tr>`).join('');
+      rows.map(f => `<tr style="${f.alive ? '' : 'opacity:.45'}"><td><span style="color:${f.color}">■</span> ${f.name}</td><td>${f.brain ? `${esc(f.brain.name)} <span class="dim">(model)</span>` : PERSONALITIES[f.personality].name}</td>${s.mode === 'teams' ? `<td>${f.team + 1}</td>` : ''}<td>${f.gold}</td><td>${f.workers}</td><td>${f.army}${f.towers ? ` +${f.towers}T` : ''}</td><td>${f.kills}</td><td>${f.alive ? Math.max(0, Math.round(f.baseHp / 6)) + '%' : 'fallen'}</td></tr>`).join('');
     const log = $('#sb-log', root), stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
     log.innerHTML = s.log.slice(-120).map(l => `<div><span class="muted">${l.tick}</span> <span style="color:${l.color || 'inherit'}">${esc(l.text)}</span></div>`).join('');
     if (stick) log.scrollTop = log.scrollHeight;
@@ -145,7 +165,8 @@ export function initSandbox(root) {
     if (b.id === 'sb-new') start();
     if (b.id === 'sb-fs') { const w = canvas.parentElement; if (document.fullscreenElement) document.exitFullscreen?.(); else w.requestFullscreen?.(); }
   });
-  root.addEventListener('change', e => { if (e.target.id === 'sb-n' || e.target.id === 'sb-mode') start(); });
+  root.addEventListener('change', e => { if (['sb-n', 'sb-mode', 'sb-brain', 'sb-who'].includes(e.target.id)) start(); });
+  root.addEventListener('focusin', e => { if (e.target.id === 'sb-brain') fillBrains(); });
   addEventListener('resize', () => { st.bg = null; });
   start();
   requestAnimationFrame(frame);
