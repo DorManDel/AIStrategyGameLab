@@ -5,6 +5,7 @@
 
 import { progressChartHTML, wireProgressChart } from './progress-chart.js';
 import { initLeaderboard } from './leaderboard.js';
+import { initCampaign } from './campaign.js';
 import { initTrainPanel } from './trainpanel.js';
 import { initAutoplay } from './autoplay.js';
 import { initLeague } from './league.js';
@@ -26,12 +27,14 @@ export function initTraining(el, app) {
       <button class="btn small active" data-tr="browser" role="tab">${icon('flask')}Train in this browser</button>
       <button class="btn small" data-tr="auto" role="tab">${icon('play')}Autoplay &amp; collect</button>
       <button class="btn small" data-tr="league" role="tab">${icon('flag')}Knockout league</button>
+      <button class="btn small" data-tr="campaign" role="tab">${icon('play')}Campaign</button>
       <button class="btn small" data-tr="board" role="tab">${icon('flag')}Leaderboard</button>
       <button class="btn small" data-tr="nightly" role="tab">${icon('clock')}Nightly training &amp; results</button>
     </div>
     <div data-pane="browser"><div id="tr-browser"></div></div>
     <div data-pane="auto" hidden><div id="tr-auto"></div></div>
     <div data-pane="league" hidden><div id="tr-league"></div></div>
+    <div data-pane="campaign" hidden><div id="tr-campaign"></div></div>
     <div data-pane="board" hidden><div id="tr-board"></div></div>
     <div data-pane="nightly" hidden><div class="glass card stack" id="tr-nightly"></div></div>
   </div>`;
@@ -40,6 +43,7 @@ export function initTraining(el, app) {
   initAutoplay($('#tr-auto', el));
   const league = initLeague($('#tr-league', el));
   const board = initLeaderboard($('#tr-board', el));
+  const campaign = initCampaign($('#tr-campaign', el), app);
   app.bus.on('model', () => league.refreshPlayers());
 
   const show = id => {
@@ -47,6 +51,7 @@ export function initTraining(el, app) {
     for (const p of el.querySelectorAll('[data-pane]')) p.hidden = p.dataset.pane !== id;
     if (id === 'nightly') renderNightly();
     if (id === 'board') board.refresh();
+    if (id === 'campaign') campaign.refresh();
   };
   el.addEventListener('click', e => { const b = e.target.closest('[data-tr]'); if (b) show(b.dataset.tr); });
 

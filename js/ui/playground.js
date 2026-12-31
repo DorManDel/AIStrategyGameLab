@@ -19,6 +19,10 @@ import { sfx, soundOn, setSound, wakeSound } from './sound.js';
 import { newRecord, recordAI, recordHuman, finishRecord, replayer, encodeRecord, decodeRecord } from '../core/replay.js';
 import { POLICIES } from '../policies/scripted.js';
 import { loadWinProb, winProb, winProbInfo } from '../ai/winprob.js';
+import { coachAdvice, ADVICE } from '../ai/coach.js';
+import { loadBotRatings, rateGame, matchedOpponent, botRating, myRating } from '../core/elo.js';
+import { LEVELS, scoreLevel } from './campaign.js';
+import { MLP as CoachMLP } from '../ai/nn.js';
 import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
 import { GROUND_CELL, drawIsoTerrain, makeCamera, turnCamera, zoomCamera, stepCamera, setCamera, rotateCamera, clampZoom, toggleTopView, resetCamera, focusCamera, layout, unproject, cellAt, drawGround, drawStanding, drawCompass } from './iso.js';
 import { $, $$, icon, esc, fitCanvas, COLORS } from './dom.js';
@@ -49,6 +53,8 @@ export function initPlayground(root, app) {
     phaseCmds: [], recap: null, recapFrom: 0, tutStep: -1,
   };
   ui.winOn = localStorage.getItem('asgl.winmeter') !== '0';
+  loadBotRatings();
+  app.bus.on('campaign', () => { syncSetup(); newMatch(); });
   // win-probability meter (extra): a small network trained on the collected games (js/ai/winprob.js)
   function winMeter(s) {
     if (!ui.winOn) return '';
@@ -56,6 +62,20 @@ export function initPlayground(root, app) {
     const b = Math.round(p * 100), info = winProbInfo();
     return `<div class="win-meter" data-tip="Win chance, from a small network trained on ${info?.games ?? 'the'} collected games (right on ${Math.round((info?.accuracy ?? 0) * 100)}% of held-out positions; most are AI-against-AI games, so it is a guide, not a promise). An extra, outside the SRS. Turn it off in the match setup.">
       <span class="wm-b" style="width:${b}%"></span><span class="wm-t">${b}% · ${100 - b}%</span></div>`;
+  }
+  // coach (extra): the site's best trained model answers for the player's side; the reasons come from an occlusion test
+  let coachNet = null;
+  function askCoach() {
+    const s = app.match, me = humanSide() >= 0 ? humanSide() : s?.active;
+    if (!s || s.result) { ui.notice = { info: true, text: 'The coach answers during a match.' }; refresh(); return; }
+    const [id, pol] = Object.entries(POLICIES).find(([, p]) => p.trained && p.json) || [];
+    if (!pol) { ui.notice = { info: true, text: 'No trained model is loaded yet: the coach needs one (Training tab).' }; refresh(); return; }
+    if (coachNet?.id !== id) coachNet = { id, net: CoachMLP.fromJSON(pol.json) };
+    const adv = coachAdvice(s, me, coachNet.net);
+    const why = adv.why.length ? ` Why: ${adv.why.map(w => w.feature).join(', ')} weigh most.` : '';
+    const alt = adv.ranked.slice(1).map(r => ADVICE[r.action].replace(/\.$/, '').toLowerCase()).join('; ');
+    ui.notice = { info: true, text: `Coach (${pol.name}): ${ADVICE[adv.best.action]}${why}${alt ? ` Next best: ${alt}.` : ''}` };
+    refresh();
   }
   app.currentReplayCode = async () => (ui.rec ? encodeRecord(ui.rec) : null);   // for the Report button
   app.pg = ui;
@@ -121,7 +141,19 @@ export function initPlayground(root, app) {
       ui.running = false;
       if (ui.rec && !ui.replay && !ui.rec.end) {
         finishRecord(ui.rec, s); saveRecent(ui.rec);
-        if (!app.settings.spectator) addToTally(app.policies[1], s.result.winner === 0 ? 'win' : s.result.winner < 0 ? 'draw' : 'loss', s.turn);
+        if (!app.settings.spectator) {
+          const outcome = s.result.winner === 0 ? 'win' : s.result.winner == null || s.result.winner < 0 ? 'draw' : 'loss';
+          addToTally(app.policies[1], outcome, s.turn);
+          const lv = app.campaign != null ? LEVELS[app.campaign] : null;
+          if (lv && ui.rec.seed === lv.seed && s.cfg.match.turnLimit === lv.turns) {
+            const c = scoreLevel(app.campaign, s);
+            ui.notice = { info: true, text: c.stars ? `Campaign level ${app.campaign + 1}: ${'★'.repeat(c.stars)}${'☆'.repeat(3 - c.stars)}${c.stars > c.was ? ' (new best)' : ''}. ${app.campaign + 1 < LEVELS.length ? 'The next level is open (Training → Campaign).' : 'Campaign complete!'}` : `Campaign level ${app.campaign + 1}: not this time. Press New match to try again.` };
+            app.bus.emit('campaign-done');
+          } else if (s.cfg.match.turnLimit === 200) {      // the rating counts full-length games only
+            const r = rateGame(app.policies[1], outcome);
+            ui.notice = { info: true, text: `Your rating: ${r.before} → ${r.after} (${r.after >= r.before ? '+' : ''}${r.after - r.before}) against ${POLICIES[app.policies[1]]?.name} (${botRating(app.policies[1])}).` };
+          }
+        }
       }
       if (ui.learnRec && !ui.replay) {
         const lr = ui.learnRec, T = lr.finish(); ui.learnRec = null; ui.learned = { pending: true };
@@ -778,6 +810,7 @@ export function initPlayground(root, app) {
       ${chip(1)}
       <div class="hud-btns">
         <button class="btn icon" id="pg-sound" data-tip="Sound and ambience (off by default)">${soundOn() ? '🔊' : '🔇'}</button>
+        <button class="btn icon" id="pg-ask" data-tip="Coach (extra): what would the trained model do in your place now, and why?">${icon('brain')}</button>
         <button class="btn icon" id="pg-help" data-tip="How to play">${icon('info')}</button>
         <button class="btn icon" id="pg-setup-btn" data-tip="Match setup: seed, opponent, spectator mode">${icon('grid')}</button>
       </div>`;
@@ -1067,6 +1100,12 @@ export function initPlayground(root, app) {
     if (act === 'dismiss') $('#pg-overlay', root).classList.remove('show');
     if (b.id === 'pg-sound') { setSound(!soundOn()); b.textContent = soundOn() ? '🔊' : '🔇'; return; }
     if (b.id === 'pg-help') showTutorial(0);
+    if (b.id === 'pg-ask') askCoach();
+    if (b.id === 'pg-matched') loadBotRatings().then(() => {
+      const ids = Object.keys(POLICIES).filter(id => !POLICIES[id].trained || id.startsWith('model:'));
+      const id = matchedOpponent(ids); if (id) $('#pg-opp', root).value = id;
+      $('#pg-elo', root).textContent = `Your rating ${myRating().r} (${myRating().n} games) · ${POLICIES[id]?.name} is rated ${botRating(id)}.`;
+    });
     if (b.id === 'pg-setup-btn') { syncSetup(); $('#pg-setup', root).showModal(); }
     if (b.id === 'pg-setup-close') $('#pg-setup', root).close();
     if (b.id === 'pg-dice') $('#pg-seed', root).value = Math.floor(Math.random() * 100000);
@@ -1190,7 +1229,7 @@ function template() {
       <div class="stack">
         <div class="field"><label for="pg-seed">Map seed</label>
           <div class="row" style="flex-wrap:nowrap"><input class="input mono" id="pg-seed" type="number" min="0" value="7"><button class="btn icon" id="pg-dice" data-tip="Random seed">${icon('dice')}</button></div></div>
-        <div class="field"><label for="pg-opp">Opponent (Player 2)</label><select class="input" id="pg-opp">${opts}</select></div>
+        <div class="field"><label for="pg-opp">Opponent (Player 2)</label><div class="row" style="gap:6px;flex-wrap:nowrap"><select class="input" id="pg-opp">${opts}</select><button type="button" class="btn small" id="pg-matched" data-tip="Pick the bot rated just above your Elo rating (an extra): a fair but hard game">For my level</button></div><div class="tiny dim" id="pg-elo"></div></div>
         <div class="field"><label for="pg-turns">Match length</label><select class="input" id="pg-turns"><option value="200">200 turns (SRS)</option><option value="100">100 turns</option><option value="50">50 turns (quick)</option></select></div>
         <label class="toggle" data-tip="Every 5th turn up to 3 cells toggle between open and obstacle (FR-MP-03)"><input type="checkbox" id="pg-dyn" checked>Dynamic obstacles</label>
         <label class="toggle"><input type="checkbox" id="pg-routes" checked>Show unit routes</label>

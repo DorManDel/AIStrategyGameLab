@@ -7,6 +7,7 @@
 import { $, icon, esc } from './dom.js';
 import { POLICIES } from '../policies/scripted.js';
 import { nickname, setNickname, myTally, leaderboard, sharing } from '../core/collect.js';
+import { loadBotRatings, botRating, myRating } from '../core/elo.js';
 
 // easiest first; trained models (any 'model:' id) come last
 const LADDER = ['random-valid', 'rush', 'turtle', 'warlord'];
@@ -30,11 +31,12 @@ export function initLeaderboard(el) {
     const t = myTally();
     const ids = [...LADDER, ...Object.keys(POLICIES).filter(id => POLICIES[id].trained && POLICIES[id].json)];
     for (const id of Object.keys(t)) if (!ids.includes(id)) ids.push(id);
-    const beaten = ids.filter(id => t[id]?.w > 0).length;
-    $('#lb-mine', el).innerHTML = `<p class="small" style="margin:0 0 6px">Beaten <b>${beaten}</b> of ${ids.length} opponents.</p>
+    const beaten = ids.filter(id => t[id]?.w > 0).length, me = myRating();
+    ids.sort((a, b) => botRating(a) - botRating(b));
+    $('#lb-mine', el).innerHTML = `<p class="small" style="margin:0 0 6px">Beaten <b>${beaten}</b> of ${ids.length} opponents · your Elo rating <b>${me.r}</b> <span class="tiny dim">(${me.n} full-length games; bots rated by a round robin between them)</span></p>
       <div class="lb-ladder">${ids.map((id, i) => {
         const r = t[id];
-        return `<div class="lb-step${r?.w ? ' won' : ''}"><span class="lb-medal">${r?.w ? '🏅' : i + 1}</span><b>${esc(nameOf(id))}</b>
+        return `<div class="lb-step${r?.w ? ' won' : ''}"><span class="lb-medal">${r?.w ? '🏅' : i + 1}</span><b>${esc(nameOf(id))}</b> <span class="tiny mono dim">${botRating(id)}</span>
           <span class="tiny dim">${r ? `${r.w}W ${r.l}L ${r.d}D · ${pct(r.w, r.n)}${r.best ? ` · fastest win: turn ${r.best}` : ''}` : 'not played yet'}</span></div>`;
       }).join('')}</div>`;
   }
@@ -63,5 +65,6 @@ export function initLeaderboard(el) {
 
   el.addEventListener('change', e => { if (e.target.id === 'lb-nick') { e.target.value = setNickname(e.target.value); all(); } });
   el.addEventListener('click', e => { if (e.target.closest('#lb-refresh')) { mine(); all(); } });
+  loadBotRatings().then(() => mine());
   return { refresh() { mine(); all(); } };
 }

@@ -52,13 +52,22 @@ export function createSandbox(o = {}) {
       if (rng.next() < 0.3) { y += rng.next() < 0.5 ? -1 : 1; y = Math.max(2, Math.min(H - 3, y)); if (x % 9 !== 4) terrain[y * W + x] = T.WATER; }
     }
   }
+  // balanced map (2, 4 or 6 armies): the map is turned 180° onto itself, so army i and army i + n/2 get the same ground
+  const balanced = !!o.balanced && n % 2 === 0;
+  const mirror = i => W * H - 1 - i;
+  if (balanced) for (let i = 0; i < (W * H) >> 1; i++) terrain[mirror(i)] = terrain[i];
   // bases on an ellipse around the centre
   const factions = [];
   const pers = Object.keys(PERSONALITIES);
   const a0 = rng.next() * Math.PI * 2;
+  const spots = [];
   for (let i = 0; i < n; i++) {
     const a = a0 + (i / n) * Math.PI * 2;
-    const bx = Math.round(W / 2 + Math.cos(a) * (W / 2 - 4)), by = Math.round(H / 2 + Math.sin(a) * (H / 2 - 3));
+    if (balanced && i >= n / 2) { const [x, y, aa] = spots[i - n / 2]; spots.push([W - 1 - x, H - 1 - y, aa + Math.PI]); }
+    else spots.push([Math.round(W / 2 + Math.cos(a) * (W / 2 - 4)), Math.round(H / 2 + Math.sin(a) * (H / 2 - 3)), a]);
+  }
+  for (let i = 0; i < n; i++) {
+    const [bx, by, a] = spots[i];
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const x = bx + dx, y = by + dy; if (x >= 0 && y >= 0 && x < W && y < H) terrain[y * W + x] = T.GRASS; }
     const team = mode === 'ffa' ? i : mode === 'teams' ? i % 2 : mode === 'onevsall' ? (i === 0 ? 0 : 1) : 0;
     factions.push({ id: i, name: o.names?.[i] ? `${FACTION_NAMES[i]} (${o.names[i]})` : FACTION_NAMES[i], target: null, color: FACTION_COLORS[i], team, personality: o.personalities?.[i] || pers[rng.int(pers.length)],
@@ -70,17 +79,39 @@ export function createSandbox(o = {}) {
       if (mx >= 0 && my >= 0 && mx < W && my < H) { terrain[my * W + mx] = T.GOLD; gold[my * W + mx] = 1500; }
     }
   }
-  for (let k = 0; k < n * 2 + 2; k++) { const x = 3 + rng.int(W - 6), y = 3 + rng.int(H - 6); if (terrain[y * W + x] === T.GRASS) { terrain[y * W + x] = T.GOLD; gold[y * W + x] = 2500; } }
+  for (let k = 0; k < n * 2 + 2; k++) {
+    const x = 3 + rng.int(W - 6), y = 3 + rng.int(H - 6), c = y * W + x;
+    if (terrain[c] !== T.GRASS) continue;
+    terrain[c] = T.GOLD; gold[c] = 2500;
+    if (balanced && terrain[mirror(c)] === T.GRASS) { terrain[mirror(c)] = T.GOLD; gold[mirror(c)] = 2500; }
+  }
   const s = { W, H, terrain, gold, factions, mode, tick: 0, nextId: 1, entities: [], log: [], rng, result: null, wave: 0, horde: mode === 'coop',
     goldStart: gold.reduce((a, g) => a + g, 0), rockShare: terrain.filter(t => t === T.ROCK || t === T.WATER).length / (W * H) };
   for (const f of factions) {
     add(s, { kind: 'base', owner: f.id, x: f.base.x, y: f.base.y, ...S.base });
     for (let k = 0; k < 3; k++) spawnNear(s, f.id, 'worker', f.base.x, f.base.y);
   }
+  s.balance = mapBalance(s);
+  note(s, `Map: ${balanced ? 'balanced (turned 180° onto itself)' : 'random'} · gold within 12 steps of each castle: the poorest has ${s.balance.fairness}% of the richest.`);
   note(s, mode === 'coop' ? `${n} armies stand together against the horde. Waves come from the edges and grow each time.`
     : mode === 'teams' ? `${n} armies in two teams (Blue/Green/Purple against Red/Yellow/Cyan).`
     : mode === 'onevsall' ? `${factions[0].name} alone against ${n - 1} armies together.` : `${n} armies, every one for itself.`);
   return s;
+}
+
+/** Gold reachable within 12 steps of each castle, and the poorest as a share of the richest (100 = fair). */
+export function mapBalance(s) {
+  const near = s.factions.map(f => {
+    const d = field(s, [f.base.y * s.W + f.base.x]);
+    let g = 0;
+    for (let i = 0; i < s.W * s.H; i++) if (s.terrain[i] === T.GOLD) {
+      const x = i % s.W, y = (i / s.W) | 0;
+      const best = Math.min(...DIRS.map(([dx, dy]) => { const n = (y + dy) * s.W + x + dx; return x + dx >= 0 && x + dx < s.W && y + dy >= 0 && y + dy < s.H && d[n] >= 0 ? d[n] : 1e9; }));
+      if (best <= 12) g += s.gold[i];
+    }
+    return g;
+  });
+  return { near, fairness: Math.round((100 * Math.min(...near)) / Math.max(1, Math.max(...near))) };
 }
 
 function add(s, e) { e.id = s.nextId++; e.maxHp = e.hp; e.cool = 0; s.entities.push(e); return e; }

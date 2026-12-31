@@ -34,6 +34,7 @@ export function initSandbox(root) {
           <button class="btn primary" id="sb-play">${icon('pause')}Pause</button>
           <button class="btn" id="sb-new">${icon('restart')}New map</button>
           <label class="toggle tiny" data-tip="When a game ends, a new one starts on a new map, until you turn this off"><input type="checkbox" id="sb-loop" checked>Non-stop</label>
+          <label class="toggle tiny" data-tip="With 2, 4 or 6 armies the map is turned 180° onto itself, so facing armies get the same ground and gold. The log shows how fair each map is."><input type="checkbox" id="sb-bal" checked>Balanced map</label>
         </div>
         <p class="small" id="sb-stat" style="margin:10px 0 0"></p>
       </div>
@@ -57,7 +58,7 @@ export function initSandbox(root) {
     st.seed++;
     fillBrains();
     if (opts) {                                   // a multiplayer game, set up by sandbox-mp.js (this browser is the host)
-      st.s = createSandbox({ ...opts, seed: st.seed });
+      st.s = createSandbox({ balanced: true, ...opts, seed: st.seed });
       st.bg = null; $('#sb-result', root).hidden = true; st.running = true;
       render(); panels(); return;
     }
@@ -67,7 +68,7 @@ export function initSandbox(root) {
       const net = MLP.fromJSON(pol.json), b = modelBrain(pol.name, f => net.predict(Float32Array.from(f)));
       brains = Array.from({ length: n }, (_, i) => (who === 'all' || (who === 'half' && i % 2 === 0) || i === 0 ? b : null));
     }
-    st.s = createSandbox({ factions: n, mode: $('#sb-mode', root).value, seed: st.seed, brains });
+    st.s = createSandbox({ factions: n, mode: $('#sb-mode', root).value, seed: st.seed, brains, balanced: $('#sb-bal', root).checked });
     st.bg = null; $('#sb-result', root).hidden = true;
     render(); panels();
   }
@@ -196,7 +197,7 @@ export function initSandbox(root) {
     if (b.id === 'sb-top' && st.g3) b.classList.toggle('active', st.g3.top());
     if (b.id === 'sb-fs') { const w = canvas.parentElement; if (document.fullscreenElement) document.exitFullscreen?.(); else w.requestFullscreen?.(); }
   });
-  root.addEventListener('change', e => { if (['sb-n', 'sb-mode', 'sb-brain', 'sb-who'].includes(e.target.id) && !st.mp?.room) start(); });
+  root.addEventListener('change', e => { if (['sb-n', 'sb-mode', 'sb-brain', 'sb-who', 'sb-bal'].includes(e.target.id) && !st.mp?.room) start(); });
   root.addEventListener('focusin', e => { if (e.target.id === 'sb-brain') fillBrains(); });
   addEventListener('resize', () => { st.bg = null; });
   const api = { st, start, panels, newMap: () => { $('#sb-result', root).hidden = true; } };
