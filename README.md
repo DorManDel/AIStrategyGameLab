@@ -13,9 +13,17 @@ An interactive, browser-based educational sandbox for the *AI-Based Strategy Gam
 | **Playground** | Playable 16 × 16 turn-based match for phone, tablet and desktop, with a first-visit tutorial, a next-step hint, order slots with undo and idle-unit markers: human (3 commands per phase) against a scripted opponent (1 strategic action per phase). Selection, route preview before confirming, command budget, rejected-command reason codes, End Phase (Enter), seeds, dynamic obstacles, opponent choice and a spectator mode. |
 | **Pathfinding Lab (M5)** | Real A* with Manhattan heuristic and deterministic tie-breaking. Paint obstacles, move start and goal, step through the open and closed sets, compare the original and the re-planned route, simulate map changes and run the NFR-P-01 benchmark in the browser. |
 | **AI Lab (M6)** | **Train a real DQN in your browser** (Web Worker, live learning curves, validation on unseen seeds, best checkpoint, play or watch the trained model, download/load JSON). Agent–environment loop, the 41 observation values in six groups (live from the Playground state), the live action-validity mask, a 41 → 128 → 128 → 10 network showing synthetic or browser-trained Q-values, and a reward calculator using the exact SRS 4.5.4 formula. |
+| **Training** | Train in the browser, Autoplay & collect, knockout league, **Campaign** (10 levels with stars), **Leaderboard** with an Elo rating and "For my level" opponent, nightly results with a progress chart. |
+| **Sandbox** *(outside the SRS)* | 2–6 armies, no turn limit, balanced maps, a tech tree (Stables → Knights, Workshop → Catapults, Forge), trained models as commanders, 2D or 3D. |
+| **Friends** *(outside the SRS)* | Rooms over WebSockets (Cloudflare Durable Object): join from a link with just a name, command a kingdom (select units, move, attack), fog of war, chat with emoji, original stickers and GIPHY, kingdom pictures, coach; or a **Duel 1 on 1** on the assignment's game, in lockstep. |
 | **Game Rules** | Object types, turn versus phase, human commands versus AI actions, the 8-step phase sequence, victory, reason codes and opponents. |
 | **Architecture** | Layers, the proposed M1–M12 module architecture (SDD proposal, not an SRS requirement), M5 and M6 interfaces, SRS traceability and documented deviations. |
 | **Experiments** | Training / validation / testing with disjoint seeds (40 validation, 100 test), ε-greedy schedule, replay buffer and checkpoints, matches × turns calculator, Wilson intervals, evaluation targets, and a scripted-baseline tournament measured on this prototype. |
+
+## Extras outside the SRS
+
+Clearly labelled on the site, none of them changes the assignment's game rules:
+win-chance meter (`tools/train-winprob.mjs`, a small network on the collected games), coach (what the best model would do now, with an occlusion test for the reasons), Warlord Evolved (`tools/evolve-warlord.mjs`, a genetic search over Warlord's thresholds; it beats the SB3 model on unseen seeds, so it is also in the nightly opponent pool and in Autoplay), bot Elo ratings (`tools/rate-bots.mjs`), a report button for bugs and ideas (`POST /v1/feedback`), and a one-time question before any game is shared.
 
 ## Run locally
 
