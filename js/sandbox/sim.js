@@ -17,9 +17,38 @@ const U = {
   worker: { hp: 30, atk: 2, range: 1, cost: 50, speed: 1 },
   soldier: { hp: 60, atk: 9, range: 1, cost: 80, speed: 1 },
   archer: { hp: 40, atk: 6, range: 3, cost: 90, speed: 1 },
+  knight: { hp: 85, atk: 11, range: 1, cost: 140, speed: 2 },        // needs Stables: moves two cells a tick
+  catapult: { hp: 45, atk: 28, range: 5, cost: 160, speed: 1 },      // needs a Workshop: hits only castles and towers, from afar
   monster: { hp: 50, atk: 8, range: 1, cost: 0, speed: 1 },
 };
 const S = { base: { hp: 600, atk: 6, range: 3 }, tower: { hp: 250, atk: 10, range: 4, cost: 150 } };
+/** The tech tree: Stables open Knights, a Workshop opens Catapults, each Forge level gives fighters +2 attack. */
+export const TECH = { stables: { cost: 120, name: 'Stables' }, workshop: { cost: 140, name: 'Workshop' }, forge: { cost: [150, 250], name: 'Forge', max: 2 } };
+export const FIGHTERS = ['soldier', 'archer', 'knight', 'catapult'];
+export const isFighter = e => FIGHTERS.includes(e.kind);
+export const UNIT_COSTS = Object.fromEntries(Object.entries(U).map(([k, v]) => [k, v.cost]));
+/** Buys a tech step for army f if it can; returns true when bought. */
+function buyTech(s, f, t) {
+  const lvl = f.tech[t] || 0, T_ = TECH[t]; if (!T_ || lvl >= (T_.max || 1)) return false;
+  const cost = Array.isArray(T_.cost) ? T_.cost[lvl] : T_.cost; if (f.gold < cost) return false;
+  f.gold -= cost; f.tech[t] = lvl + 1;
+  note(s, `${f.name} built ${t === 'forge' ? `a Forge (level ${lvl + 1}: +${2 * (lvl + 1)} attack)` : `${T_.name} (${t === 'stables' ? 'Knights' : 'Catapults'} open)`}.`, f.color);
+  return true;
+}
+/** The next tech step a bot wants, by personality and time, or null. */
+function wantTech(s, f) {
+  const t = !f.tech.stables && s.tick > 150 && f.personality !== 'turtle' ? 'stables'
+    : (f.tech.forge || 0) < 1 && s.tick > 300 ? 'forge'
+    : !f.tech.workshop && s.tick > 400 && f.personality !== 'rush' ? 'workshop'
+    : (f.tech.forge || 0) < 2 && s.tick > 700 ? 'forge' : null;
+  return t ? { t, at: s.tick } : null;
+}
+function pickFighter(s, f) {
+  const r = s.rng.next();
+  if (f.tech.workshop && r < 0.12) return 'catapult';
+  if (f.tech.stables && r < 0.4) return 'knight';
+  return r < 0.65 ? 'soldier' : 'archer';
+}
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 /**
@@ -71,7 +100,7 @@ export function createSandbox(o = {}) {
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const x = bx + dx, y = by + dy; if (x >= 0 && y >= 0 && x < W && y < H) terrain[y * W + x] = T.GRASS; }
     const team = mode === 'ffa' ? i : mode === 'teams' ? i % 2 : mode === 'onevsall' ? (i === 0 ? 0 : 1) : 0;
     factions.push({ id: i, name: o.names?.[i] ? `${FACTION_NAMES[i]} (${o.names[i]})` : FACTION_NAMES[i], target: null, color: FACTION_COLORS[i], team, personality: o.personalities?.[i] || pers[rng.int(pers.length)],
-      gold: 200, alive: true, kills: 0, lost: 0, trained: 0, harvested: 0, base: { x: bx, y: by }, attacking: false, outAt: null,
+      gold: 200, tech: {}, alive: true, kills: 0, lost: 0, trained: 0, harvested: 0, base: { x: bx, y: by }, attacking: false, outAt: null,
       brain: o.brains?.[i] || null, income: 0, incomeAcc: 0, lastAction: null });
     // two gold mines near each base, so every army can start
     for (let m = 0; m < 2; m++) {
@@ -165,7 +194,7 @@ export function step(s) {
     if (s.tick % 2 === 0) f.gold += 1;   // a small tax income, so endless games never run dry
     const P = PERSONALITIES[f.personality], mine = s.entities.filter(e => e.owner === f.id);
     const base = mine.find(e => e.kind === 'base');
-    const workers = mine.filter(e => e.kind === 'worker').length, army = mine.filter(e => e.kind === 'soldier' || e.kind === 'archer');
+    const workers = mine.filter(e => e.kind === 'worker').length, army = mine.filter(isFighter);
     const towers = mine.filter(e => e.kind === 'tower').length;
     if (s.tick % 10 === 0) { f.income = f.incomeAcc; f.incomeAcc = 0; }
     if (f.brain) { if (s.tick % 3 === 0) commanded(s, f, base, occ); continue; }
@@ -174,9 +203,12 @@ export function step(s) {
       else if (towers < P.towers && f.gold >= S.tower.cost && army.length >= 2) {
         const a = s.rng.next() * Math.PI * 2, tx = Math.round(base.x + Math.cos(a) * 3), ty = Math.round(base.y + Math.sin(a) * 3);
         if (passable(s, tx, ty) && !occ.has(ty * s.W + tx)) { f.gold -= S.tower.cost; occ.set(ty * s.W + tx, add(s, { kind: 'tower', owner: f.id, x: tx, y: ty, ...S.tower })); note(s, `${f.name} built a tower.`, f.color); }
-      } else {
-        const kind = s.rng.next() < 0.35 ? 'archer' : 'soldier';
-        if (f.gold >= U[kind].cost) { f.gold -= U[kind].cost; if (spawnNear(s, f.id, kind, base.x, base.y)) f.trained++; }
+      } else if (f.saveFor && (buyTech(s, f, f.saveFor.t) || s.tick - f.saveFor.at > 150)) f.saveFor = null;   // saving up for a tech step
+      else if (f.saveFor) { /* keep saving */ }
+      else if (!f.saveFor && army.length >= 3 && s.rng.next() < 0.04 && (f.saveFor = wantTech(s, f))) { /* starts saving */ }
+      else {
+        const kind = (f.nextKind ??= pickFighter(s, f));            // chosen once, then saved for
+        if (f.gold >= U[kind].cost) { f.gold -= U[kind].cost; f.nextKind = null; if (spawnNear(s, f.id, kind, base.x, base.y)) f.trained++; }
       }
     }
     // go out when the army is big enough; come back when it shrinks to a third
@@ -204,13 +236,22 @@ export function step(s) {
     // nearest enemy within 6 cells: fight it; otherwise follow the army's plan
     let foe = null, fd = 1e9;
     for (const o of s.entities) if (o.hp > 0 && enemies(s, e.owner, o.owner)) { const d = dist(e, o); if (d < fd) { fd = d; foe = o; } }
-    if (e.order && unitOrder(s, e, foe, fd, occ, fieldTo)) continue;   // a player's order to this unit
+    if (e.kind === 'catapult') {                 // siege: only castles and towers are targets
+      foe = null; fd = 1e9;
+      for (const o of s.entities) if (o.hp > 0 && (o.kind === 'base' || o.kind === 'tower') && enemies(s, e.owner, o.owner)) { const d = dist(e, o); if (d < fd) { fd = d; foe = o; } }
+      if (e.order?.type === 'attack') { const t = s.entities.find(x => x.id === e.order.id); if (t && t.kind !== 'base' && t.kind !== 'tower') e.order = null; }
+    }
+    const before = e.y * s.W + e.x;
+    if (e.order && unitOrder(s, e, foe, fd, occ, fieldTo)) { if (e.kind === 'knight' && e.y * s.W + e.x !== before && !e.order?.done) unitOrder(s, e, null, 1e9, occ, fieldTo); continue; }   // a player's order to this unit
     if (foe && fd <= e.range) { hit(s, e, foe); continue; }
-    if (foe && (fd <= 6 || e.kind === 'monster' || f?.attacking)) {
-      const target = e.kind === 'monster' || fd <= 6 ? foe : nearestEnemyBase(s, e) || foe;
-      stepAlong(s, e, fieldTo('t' + target.id, [target.y * s.W + target.x]), occ);
-    } else if (f) {
-      const b = f.base; if (dist(e, b) > 3) stepAlong(s, e, fieldTo('home' + f.id, [b.y * s.W + b.x]), occ);
+    for (let k = 0; k < (e.kind === 'knight' ? 2 : e.kind === 'catapult' ? (s.tick % 2) : 1); k++) {
+      if (foe && (fd <= 6 || e.kind === 'monster' || f?.attacking)) {
+        const target = e.kind === 'monster' || fd <= 6 ? foe : nearestEnemyBase(s, e) || foe;
+        stepAlong(s, e, fieldTo('t' + target.id, [target.y * s.W + target.x]), occ);
+      } else if (f) {
+        const b = f.base; if (dist(e, b) > 3) stepAlong(s, e, fieldTo('home' + f.id, [b.y * s.W + b.x]), occ);
+      }
+      if (k === 0 && foe && dist(e, foe) <= e.range) break;      // a knight in reach stops to fight next tick
     }
   }
   // ---- towers and bases shoot
@@ -264,7 +305,7 @@ function unitOrder(s, e, foe, fd, occ, fieldTo) {
 }
 /** Gives a move or attack order to some of an army's fighters (ids that are not its fighters are ignored). */
 export function orderUnits(s, owner, ids, order) {
-  const set = new Set(ids), units = s.entities.filter(e => set.has(e.id) && e.owner === owner && (e.kind === 'soldier' || e.kind === 'archer'));
+  const set = new Set(ids), units = s.entities.filter(e => set.has(e.id) && e.owner === owner && isFighter(e));
   if (order.type === 'attack' && Number.isInteger(order.id)) for (const e of units) e.order = { type: 'attack', id: order.id };
   else if (order.type === 'move' && Number.isInteger(order.x) && Number.isInteger(order.y)) {
     // spread the group around the spot, so they do not all fight for one cell
@@ -289,7 +330,8 @@ function nearestEnemyBase(s, e) {
 }
 function hit(s, a, b) {
   if (a.cool > 0) { a.cool--; return; }
-  b.hp -= a.atk; s.lastFight = s.tick; a.cool = a.kind === 'archer' || a.kind === 'tower' ? 1 : 0;
+  const forge = a.owner >= 0 && isFighter(a) ? 2 * (s.factions[a.owner].tech?.forge || 0) : 0;
+  b.hp -= a.atk + forge; s.lastFight = s.tick; a.cool = a.kind === 'archer' || a.kind === 'tower' ? 1 : a.kind === 'catapult' ? 3 : 0;
   (s.pendingShots ??= []).push({ from: [a.x, a.y], to: [b.x, b.y], owner: a.owner, ranged: a.range > 1 });
   if (b.hp <= 0) { b.killer = a.owner; if (a.owner >= 0) s.factions[a.owner].kills++; }
 }
@@ -319,6 +361,9 @@ function commanded(s, f, base, occ) {
   const a = f.brain.decide(s, f, costs);
   if (a === 1 && f.gold >= U.worker.cost) { f.gold -= U.worker.cost; if (spawnNear(s, f.id, 'worker', base.x, base.y)) f.trained++; }
   else if (a === 2) { const kind = s.rng.next() < 0.35 ? 'archer' : 'soldier'; if (f.gold >= U[kind].cost) { f.gold -= U[kind].cost; if (spawnNear(s, f.id, kind, base.x, base.y)) f.trained++; } }
+  else if ((a === 10 && f.tech.stables) || (a === 11 && f.tech.workshop)) {            // players only: Knight, Catapult
+    const kind = a === 10 ? 'knight' : 'catapult'; if (f.gold >= U[kind].cost) { f.gold -= U[kind].cost; if (spawnNear(s, f.id, kind, base.x, base.y)) f.trained++; } }
+  else if (a >= 12 && a <= 14) buyTech(s, f, ['forge', 'stables', 'workshop'][a - 12]);   // players only: the tech tree
   else if (a === 4 && f.gold >= S.tower.cost) {
     const ang = s.rng.next() * Math.PI * 2, tx = Math.round(base.x + Math.cos(ang) * 3), ty = Math.round(base.y + Math.sin(ang) * 3);
     if (passable(s, tx, ty) && !occ.has(ty * s.W + tx)) { f.gold -= S.tower.cost; occ.set(ty * s.W + tx, add(s, { kind: 'tower', owner: f.id, x: tx, y: ty, ...S.tower })); note(s, `${f.name} (${f.brain.name}) built a tower.`, f.color); }
@@ -335,7 +380,7 @@ export function summary(s) {
   return s.factions.map(f => {
     const mine = s.entities.filter(e => e.owner === f.id);
     return { ...f, units: mine.filter(e => e.kind !== 'base' && e.kind !== 'tower').length, workers: mine.filter(e => e.kind === 'worker').length,
-      army: mine.filter(e => e.kind === 'soldier' || e.kind === 'archer').length, towers: mine.filter(e => e.kind === 'tower').length,
+      army: mine.filter(isFighter).length, towers: mine.filter(e => e.kind === 'tower').length,
       baseHp: mine.find(e => e.kind === 'base')?.hp ?? 0 };
   });
 }
@@ -345,7 +390,7 @@ export function snapshot(s, full = false) {
   const snap = {
     tick: s.tick, wave: s.wave, mode: s.mode, horde: s.horde, result: s.result,
     f: s.factions.map(f => ({ id: f.id, name: f.name, color: f.color, team: f.team, personality: f.personality, gold: f.gold, alive: f.alive,
-      kills: f.kills, lost: f.lost, attacking: f.attacking, target: f.target, income: f.income, human: f.brain?.human ? f.brain.owner : null, brain: f.brain ? f.brain.name : null })),
+      kills: f.kills, lost: f.lost, attacking: f.attacking, target: f.target, income: f.income, tech: f.tech, human: f.brain?.human ? f.brain.owner : null, brain: f.brain ? f.brain.name : null })),
     e: s.entities.map(e => [e.id, e.kind, e.owner, e.x, e.y, e.hp, e.maxHp, e.carry || 0, e.order ? (e.order.type === 'attack' ? 2 : 1) : 0]),
     shots: s.shots || [], log: s.log.slice(-40),
     gold: [], };
@@ -368,4 +413,21 @@ export function applySnapshot(m, snap) {
   m.entities = snap.e.map(([id, kind, owner, x, y, hp, maxHp, carry, ord]) => ({ id, kind, owner, x, y, hp, maxHp, carry, ord }));
   for (const f of m.factions) { const b = m.entities.find(e => e.kind === 'base' && e.owner === f.id); f.base = b ? { x: b.x, y: b.y } : f.base; }
   return m;
+}
+
+// ---- fog of war (Friends option): what an army and its team mates can see
+const SIGHT = { base: 7, tower: 6, soldier: 5, archer: 6, worker: 4, knight: 6, catapult: 5 };
+/** 1 for every cell that army `owner` (and its team mates) can see. */
+export function visibility(s, owner) {
+  const vis = new Uint8Array(s.W * s.H), team = s.factions[owner]?.team;
+  for (const e of s.entities) {
+    if (e.owner < 0 || (e.owner !== owner && (s.mode === 'ffa' || s.factions[e.owner]?.team !== team))) continue;
+    const r = SIGHT[e.kind] || 4;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > r * r + r) continue;
+      const x = e.x + dx, y = e.y + dy;
+      if (x >= 0 && y >= 0 && x < s.W && y < s.H) vis[y * s.W + x] = 1;
+    }
+  }
+  return vis;
 }

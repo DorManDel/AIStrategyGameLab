@@ -753,3 +753,43 @@ tr.win td { background: rgba(52,211,153,.06); }
 .fr-bar select.input { width: auto; max-width: 170px; padding-top: 4px; padding-bottom: 4px; }
 .fr-chat-fab { bottom: 10px; }
 body:has(#view-friends.active) .fb-fab { right: auto; left: 14px; }
+body:has(#view-friends.active) .fb-fab { bottom: 84px; }
+.fr-toasts { left: 50%; right: auto; transform: translateX(-50%); align-items: center; }
+.fr-tech { display: inline-flex; gap: 4px; padding-left: 6px; border-left: 1px solid rgba(255,255,255,.12); }
+/* icons never grow past their text unless a rule sizes them */
+:where(svg[aria-hidden="true"]) { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; }
+/* Friends before a game: the card sits in the page, not over an empty board */
+.fr-stage:not(.playing) canvas#fr-canvas, .fr-stage:not(.playing) .sb-gl, .fr-stage:not(.playing) .fr-tools, .fr-stage:not(.playing) .fr-hud { display: none !important; }
+.fr-stage:not(.playing) .fr-overlay { position: relative; inset: auto; min-height: 460px; background: radial-gradient(ellipse at 50% 0%, rgba(139,92,246,.18), transparent 70%); }
+/* responsive wrapper: phones, tablets, desktops */
+@media (max-width: 900px) {
+  main { padding: 10px; }
+  .page { gap: 10px; }
+  .page-head h1 { font-size: 22px; }
+  .page-head p { font-size: 13.5px; }
+  .fr-hud { right: 96px; }
+  .fr-chip { font-size: 11px; padding-right: 8px; }
+  .fr-chip img, .fr-chip .fr-dot { width: 22px; height: 22px; }
+}
+@media (max-width: 600px) {
+  main { padding: 6px; }
+  .glass.card { padding: 12px; }
+  .fr-card { padding: 14px; }
+  .fr-bar { gap: 4px; padding: 6px; padding-right: 58px; }
+  .fr-bar .btn.small { padding: 5px 7px; }
+  .fr-bar .kbd, .fr-sel { display: none; }
+  .fr-chat { right: 6px; left: 6px; width: auto; bottom: 62px; height: min(420px, calc(100% - 80px)); }
+  .fr-chat-fab { right: 8px; width: 42px; height: 42px; }
+  .fr-hud { left: 4px; right: 84px; top: 4px; gap: 4px; }
+  .fr-chip span .tiny { display: none; }
+  .fr-tools { top: 4px; right: 4px; }
+  .fr-toasts { top: 56px; width: calc(100% - 24px); }
+  .fr-toast { max-width: 100%; }
+  .cp-grid { grid-template-columns: 1fr; }
+  .fb-fab { right: 8px; bottom: 8px; padding: 8px 10px; }
+}
+@media (min-width: 1600px) { .page { max-width: 1480px; } }
+.sb-side, .sb-grid > * { min-width: 0; }
+.sb-side .scroll-box, .scroll-box { overflow-x: auto; }
+.sb-side .card.row { flex-wrap: wrap; }
+@media (max-width: 600px) { .sb-side select.input { max-width: 100%; } .tbl th, .tbl td { padding-left: 4px; padding-right: 4px; } }

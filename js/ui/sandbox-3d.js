@@ -94,7 +94,17 @@ export async function createSandbox3D(container, opts = {}) {
     const C = e.kind === 'worker' || e.kind === 'monster' ? chars.peasant : chars.knight;
     const root = new THREE.Group();
     if (!C) { const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.3), new THREE.MeshStandardMaterial({ color: colorOf(e.owner) })); m.position.y = 0.3; root.add(m); scene.add(root); return { root, mixer: null, act: {} }; }
-    const body = cloneSkinned(C.gl.scene), size = e.kind === 'monster' ? 0.95 : e.kind === 'worker' ? 0.62 : e.kind === 'archer' ? 0.66 : 0.74;
+    if (e.kind === 'catapult') {                 // a small wooden siege engine, built from boxes and wheels
+      const wood = new THREE.MeshStandardMaterial({ color: 0x7a5232, roughness: 0.9 }), col = colorOf(e.owner);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.34), wood); frame.position.y = 0.16;
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.55), wood); arm.position.set(0, 0.36, -0.05); arm.rotation.x = -0.7;
+      const cup = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshStandardMaterial({ color: col })); cup.position.set(0, 0.55, -0.27);
+      for (const [x, z] of [[-0.2, -0.13], [0.2, -0.13], [-0.2, 0.13], [0.2, 0.13]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 10).rotateZ(Math.PI / 2), wood); w.position.set(x, 0.08, z); root.add(w); }
+      root.add(frame, arm, cup); root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+      const [wx, wz] = at(e.x, e.y); root.position.set(wx, 0, wz); scene.add(root);
+      return { root, mixer: null, act: {}, cur: null, yaw: 0, busyUntil: 0 };
+    }
+    const body = cloneSkinned(C.gl.scene), size = e.kind === 'knight' ? 0.86 : e.kind === 'monster' ? 0.95 : e.kind === 'worker' ? 0.62 : e.kind === 'archer' ? 0.66 : 0.74;
     body.scale.setScalar(size / C.h);
     const tint = e.owner < 0 ? new THREE.Color(0.55, 0.25, 0.25) : new THREE.Color(1, 1, 1).lerp(colorOf(e.owner), 0.28);
     body.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; const m = o.material.clone(); m.color.multiply(tint); o.material = m; } });
@@ -211,14 +221,17 @@ export async function createSandbox3D(container, opts = {}) {
 
   const selGeo = new THREE.RingGeometry(0.32, 0.4, 24).rotateX(-Math.PI / 2), selMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const texCache = new Map();
-  let disc = null;
+  let disc = null, fogWas = false;
   const discTexture = () => {
     if (disc) return disc;
     const c = document.createElement('canvas'); c.width = c.height = 64;
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill();
     return (disc = new THREE.CanvasTexture(c));
   };
-  function decorate({ selected, avatars }) {
+  function decorate({ selected, avatars, fog }) {
+    const seen = e => !fog || fog[e.y * W + e.x];
+    if (fog || fogWas) { const byId = new Map(s.entities.map(e => [e.id, e])); for (const [id, u] of units) { const e = byId.get(id); u.root.visible = !e || !!seen(e); } for (const [id, v] of statics) { const e = byId.get(id); if (e?.kind === 'tower') v.root.visible = !!seen(e); } }
+    fogWas = !!fog;
     for (const [id, u] of units) {
       const on = !!selected?.has(id);
       if (on && !u.sel) { u.sel = new THREE.Mesh(selGeo, selMat); u.sel.position.y = 0.03; u.root.add(u.sel); }

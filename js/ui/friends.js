@@ -6,7 +6,7 @@
 
 import { $, icon, esc } from './dom.js';
 import { COLLECTOR } from '../core/collect.js';
-import { createSandbox, step, snapshot, applySnapshot, orderUnits, summary, FACTION_NAMES, FACTION_COLORS, PERSONALITIES } from '../sandbox/sim.js';
+import { createSandbox, step, snapshot, applySnapshot, orderUnits, summary, visibility, isFighter, FACTION_NAMES, FACTION_COLORS, PERSONALITIES } from '../sandbox/sim.js';
 import { background, drawSandbox } from '../sandbox/draw2d.js';
 import { modelBrain } from '../sandbox/brain.js';
 import { POLICIES } from '../policies/scripted.js';
@@ -17,7 +17,10 @@ const WS = COLLECTOR.replace(/^http/, 'ws');
 const NAME_KEY = 'asgl.mp.name.v1', AVATAR_KEY = 'asgl.mp.avatar.v1';
 const COSTS = { worker: 50, soldier: 80, tower: 150 };
 const ORDERS = [[1, 'Worker', 'worker', '1', 'Train a Worker (50 Gold)'], [2, 'Fighter', 'soldier', '2', 'Train a Soldier or an Archer (80-90 Gold)'], [4, 'Tower', 'tower', '3', 'Build a Tower near your castle (150 Gold)'],
-  [7, 'Attack', 'sword', '4', 'The whole army marches on the target castle'], [8, 'Come home', 'shield', '5', 'The whole army comes back to guard the castle']];
+  [7, 'Attack', 'sword', '4', 'The whole army marches on the target castle'], [8, 'Come home', 'shield', '5', 'The whole army comes back to guard the castle'],
+  [10, 'Knight', 'soldier', '6', 'Train a Knight: strong and twice as fast (140 Gold, needs Stables)', 'stables'], [11, 'Catapult', 'tower', '7', 'Train a Catapult: hits castles and towers from 5 cells (160 Gold, needs a Workshop)', 'workshop']];
+const TECHS = [[13, 'Stables', 'barracks', '8', 'Stables open Knights (120 Gold)', 'stables', 1], [14, 'Workshop', 'hammer', '9', 'A Workshop opens Catapults (140 Gold)', 'workshop', 1], [12, 'Forge', 'spark', '0', 'Forge: +2 attack for every fighter, per level (150, then 250 Gold)', 'forge', 2]];
+const ALL_KEYS = [...ORDERS, ...TECHS];
 const MODES = { ffa: 'Every one for itself', teams: 'Two teams', onevsall: 'All against one', coop: 'All together vs the horde' };
 const COACH_TEXT = ['wait and save Gold', 'train a Worker', 'train a Fighter', '', 'build a Tower', '', 'attack the nearest enemies', 'march on a castle', 'bring the army home', 'pull the army back'];
 const AUTO_WORKERS = 6, TICKS_PER_S = 12;
@@ -36,7 +39,7 @@ function humanBrain(owner) {
 }
 
 export function initFriends(root, app) {
-  const mp = { ws: null, room: null, me: null, host: null, players: [], avatars: {}, seats: {}, chat: [], unread: 0, cfg: { mode: 'ffa', bots: 2, one: null },
+  const mp = { ws: null, room: null, me: null, host: null, players: [], avatars: {}, seats: {}, chat: [], unread: 0, cfg: { mode: 'ffa', bots: 2, one: null, fog: true },
     playing: false, client: false, s: null, bg: null, sel: new Set(), chatOpen: false, use3d: false, g3: null, status: null, lastSent: 0, lastFull: 0, acc: 0, last: 0 };
   let name = load(NAME_KEY), avatar = load(AVATAR_KEY) || null;
   app.friends = mp;                               // debugging aid (console: __app.friends)
@@ -229,7 +232,7 @@ export function initFriends(root, app) {
     const f = mp.s?.factions?.[seat]; if (!f?.brain?.human) return;
     if (Array.isArray(m.units) && m.order) orderUnits(mp.s, seat, m.units.slice(0, 60), m.order);
     else if (typeof m.auto === 'boolean') f.brain.auto = m.auto;
-    else if (ORDERS.some(o => o[0] === m.a) && f.brain.queue.length < 6) f.brain.queue.push({ a: m.a, target: Number.isInteger(m.target) && m.target >= 0 ? m.target : null });
+    else if (ALL_KEYS.some(o => o[0] === m.a) && f.brain.queue.length < 6) f.brain.queue.push({ a: m.a, target: Number.isInteger(m.target) && m.target >= 0 ? m.target : null });
   }
   const command = m => { if (isHost()) hostCommand(mySeat(), m); else send({ t: 'cmd', ...m }); };
   // the host steps the game on a timer, so it keeps going while the host looks at another tab of the site
@@ -266,13 +269,14 @@ export function initFriends(root, app) {
     const s = mp.s;
     if (!s) { size(); ctx.fillStyle = '#0d0f18'; ctx.fillRect(0, 0, canvas.width, canvas.height); return; }
     for (const id of mp.sel) if (!s.entities.some(e => e.id === id)) mp.sel.delete(id);
-    if (mp.use3d && mp.g3) { mp.g3.update(s, { selected: mp.sel, avatars: avatarsByFaction() }); return; }
+    const fog = mp.cfg.fog && mySeat() != null && s.factions[mySeat()]?.alive && !s.result ? visibility(s, mySeat()) : null;   // fallen players see everything
+    if (mp.use3d && mp.g3) { mp.g3.update(s, { selected: mp.sel, avatars: avatarsByFaction(), fog }); return; }
     const { c, ox, oy } = size();
     ctx.fillStyle = '#0d0f18'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (!mp.bg) mp.bg = background(s, c, c * s.W, c * s.H);
     ctx.save(); ctx.translate(ox, oy);
     const av = {}; for (const [seat, src] of Object.entries(avatarsByFaction())) av[seat] = imgOf(src);
-    drawSandbox(ctx, s, c, now, { bg: mp.bg, selected: mp.sel, avatars: av });
+    drawSandbox(ctx, s, c, now, { bg: mp.bg, selected: mp.sel, avatars: av, fog });
     for (let i = marks.length - 1; i >= 0; i--) {           // where the last orders went
       const m = marks[i], age = (now - m.t) / 600; if (age > 1) { marks.splice(i, 1); continue; }
       ctx.strokeStyle = m.color; ctx.globalAlpha = 1 - age; ctx.lineWidth = Math.max(2, c * 0.1);
@@ -288,11 +292,11 @@ export function initFriends(root, app) {
 
   // ---- selecting and commanding single fighters
   const foeOf = (s, e) => { const me = mySeat(); if (e.owner === me) return false; if (e.owner < 0) return true; return s.mode === 'ffa' || s.factions[e.owner]?.team !== s.factions[me]?.team; };
-  const fighters = s => s.entities.filter(e => e.owner === mySeat() && (e.kind === 'soldier' || e.kind === 'archer'));
+  const fighters = s => s.entities.filter(e => e.owner === mySeat() && isFighter(e));
   function pickCell(x, y, ev, button = 0) {
     const s = mp.s; if (!s || !mp.playing || mySeat() == null) return;
     const at = s.entities.filter(e => (e.kind === 'base' ? Math.abs(e.x - x) <= 1 && Math.abs(e.y - y) <= 1 : e.x === x && e.y === y));
-    const mine = at.find(e => e.owner === mySeat() && (e.kind === 'soldier' || e.kind === 'archer'));
+    const mine = at.find(e => e.owner === mySeat() && isFighter(e));
     if (mine && button === 0) {
       if (ev.shiftKey || ev.ctrlKey) mp.sel.has(mine.id) ? mp.sel.delete(mine.id) : mp.sel.add(mine.id);
       else { mp.sel.clear(); mp.sel.add(mine.id); }
@@ -362,7 +366,7 @@ export function initFriends(root, app) {
   }
 
   // ---- views
-  function renderAll() { renderOverlay(); renderHud(); renderBar(); renderChat(); renderBadge(); $('#fr-chat-fab', root).hidden = !mp.room; if (!mp.room) openChat(false); }
+  function renderAll() { stage.classList.toggle('playing', !!(mp.room && mp.s && (mp.playing || mp.s.result))); renderOverlay(); renderHud(); renderBar(); renderChat(); renderBadge(); $('#fr-chat-fab', root).hidden = !mp.room; if (!mp.room) openChat(false); }
   function renderOverlay() {
     const o = $('#fr-overlay', root);
     if (!mp.room) {
@@ -386,9 +390,10 @@ export function initFriends(root, app) {
     const hostCtl = isHost() ? `<div class="row" style="gap:8px;flex-wrap:wrap;justify-content:center">
         <label class="small">Mode <select class="input" id="fr-mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}"${mp.cfg.mode === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
         ${mp.cfg.mode === 'onevsall' ? `<label class="small">The one <select class="input" id="fr-one">${mp.players.map(p => `<option value="${p.id}"${mp.cfg.one === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
-        <label class="small">Bot kingdoms <select class="input" id="fr-bots">${[0, 1, 2, 3, 4].map(b => `<option${+mp.cfg.bots === b ? ' selected' : ''}>${b}</option>`).join('')}</select></label></div>
+        <label class="small">Bot kingdoms <select class="input" id="fr-bots">${[0, 1, 2, 3, 4].map(b => `<option${+mp.cfg.bots === b ? ' selected' : ''}>${b}</option>`).join('')}</select></label>
+        <label class="toggle tiny" data-tip="Fog of war: you see only around your own units, castles and towers (your team mates' too)"><input type="checkbox" id="fr-fog"${mp.cfg.fog ? ' checked' : ''}>Fog of war</label></div>
       <button class="btn primary big" id="fr-start">${icon('play')}${mp.s?.result ? 'Play again' : 'Start the game'}</button>`
-      : `<p class="small dim" style="margin:0">${MODES[mp.cfg.mode]} · ${mp.cfg.bots} bot kingdoms · waiting for ${esc(playerName(mp.host))} to start…</p>`;
+      : `<p class="small dim" style="margin:0">${MODES[mp.cfg.mode]} · ${mp.cfg.bots} bot kingdoms${mp.cfg.fog ? ' · fog of war' : ''} · waiting for ${esc(playerName(mp.host))} to start…</p>`;
     o.innerHTML = `<div class="glass fr-card stack">${res}
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">Room <span class="mono">${mp.room}</span></h2><button class="btn small" id="fr-leave">Leave</button></div>${st}
       <div class="row" style="gap:6px"><input class="input mono tiny" readonly value="${esc(link())}" style="flex:1"><button class="btn small" id="fr-copy">Copy link</button>${navigator.share ? '<button class="btn small" id="fr-share">Share</button>' : ''}</div>
@@ -398,23 +403,29 @@ export function initFriends(root, app) {
   function renderHud() {
     const hud = $('#fr-hud', root), s = mp.s;
     if (!s || !mp.playing) { hud.innerHTML = ''; return; }
+    const me = mySeat(), hidden = f => mp.cfg.fog && me != null && s.factions[me]?.alive && !s.result && f.id !== me && (s.mode === 'ffa' || f.team !== s.factions[me]?.team);
     const rows = summary(s), seatOf = Object.fromEntries(Object.entries(mp.seats).map(([id, seat]) => [seat, id]));
     hud.innerHTML = rows.map(f => {
       const pid = seatOf[f.id], av = pid ? mp.avatars[pid] : null;
       return `<div class="fr-chip${f.id === mySeat() ? ' me' : ''}${f.alive ? '' : ' out'}" style="--c:${f.color}">${av ? `<img src="${av}" alt="">` : `<span class="fr-dot"></span>`}
         <span><b>${esc(pid ? playerName(pid) : FACTION_NAMES[f.id])}</b>${pid ? '' : ` <span class="dim tiny">${PERSONALITIES[f.personality]?.name || 'bot'}</span>`}<br>
-        <span class="tiny">💰${f.gold} · ⚔${f.army} · 🏰${f.alive ? Math.max(0, Math.round(f.baseHp / 6)) + '%' : 'fallen'}</span></span></div>`;
+        <span class="tiny">${hidden(f) ? '' : `💰${f.gold} · ⚔${f.army} · `}🏰${f.alive ? Math.max(0, Math.round(f.baseHp / 6)) + '%' : 'fallen'}</span></span></div>`;
     }).join('') + (s.horde ? `<div class="fr-chip" style="--c:#e06666"><span class="fr-dot"></span><span><b>Horde</b><br><span class="tiny">wave ${s.wave}</span></span></div>` : '');
-    if (mp.playing && mySeat() != null) { const g = $('#fr-gold', root); if (g) g.textContent = s.factions[mySeat()]?.gold ?? ''; }
+    if (mp.playing && mySeat() != null) {
+      const g = $('#fr-gold', root); if (g) g.textContent = s.factions[mySeat()]?.gold ?? '';
+      if (JSON.stringify(s.factions[mySeat()]?.tech || {}) !== mp.techKey) renderBar();     // a tech step was bought: refresh the buttons
+    }
   }
   function renderBar() {
     const bar = $('#fr-bar', root), seat = mySeat(), s = mp.s;
     bar.hidden = !(mp.playing && s && seat != null && !s.result);
     if (bar.hidden) return;
     const enemies = s.factions.filter(f => f.id !== seat && f.alive && (s.mode === 'ffa' || f.team !== s.factions[seat]?.team));
-    const cur = $('#fr-target', root)?.value ?? '-1';
+    const cur = $('#fr-target', root)?.value ?? '-1', tech = s.factions[seat]?.tech || {};
+    mp.techKey = JSON.stringify(tech);
     bar.innerHTML = `<span class="fr-me" style="--c:${FACTION_COLORS[seat]}">${avatarHtml(avatar, name)}<span><b>${esc(name || 'You')}</b><br><span class="tiny">💰 <span id="fr-gold">${s.factions[seat]?.gold ?? ''}</span></span></span></span>
-      ${ORDERS.map(([a, label, ic, k, tip]) => `<button class="btn small" data-order="${a}" data-tip="${tip} (key ${k})">${icon(ic)}<span class="hide-xs">${label}</span><span class="kbd">${k}</span></button>`).join('')}
+      ${ORDERS.map(([a, label, ic, k, tip, need]) => `<button class="btn small" data-order="${a}" data-tip="${tip} (key ${k})"${need && !tech[need] ? ' disabled' : ''}>${icon(ic)}<span class="hide-xs">${label}</span><span class="kbd">${k}</span></button>`).join('')}
+      <span class="fr-tech">${TECHS.map(([a, label, ic, k, tip, key, max]) => { const lvl = tech[key] || 0; return `<button class="btn small${lvl ? ' active' : ''}" data-order="${a}" data-tip="${tip} (key ${k})"${lvl >= max ? ' disabled' : ''}>${icon(ic)}<span class="hide-xs">${label}${max > 1 && lvl ? ` ${lvl}` : lvl ? ' ✓' : ''}</span><span class="kbd">${k}</span></button>`; }).join('')}</span>
       <select class="input small" id="fr-target" data-tip="Which castle Attack goes for"><option value="-1">nearest</option>${enemies.map(f => `<option value="${f.id}"${String(f.id) === cur ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
       <label class="toggle tiny" data-tip="Keep ${AUTO_WORKERS} Workers by yourself"><input type="checkbox" id="fr-auto"${mp.auto === false ? '' : ' checked'}>auto workers</label>
       <button class="btn small" id="fr-coach" data-tip="What would the trained model do now for your kingdom?">${icon('brain')}<span class="hide-xs">Coach</span></button>
@@ -468,7 +479,8 @@ export function initFriends(root, app) {
     if (t.id === 'fr-mode') mp.cfg.mode = t.value;
     if (t.id === 'fr-bots') mp.cfg.bots = +t.value;
     if (t.id === 'fr-one') mp.cfg.one = t.value;
-    if (['fr-mode', 'fr-bots', 'fr-one'].includes(t.id)) { send({ t: 'cfg', cfg: mp.cfg }); renderOverlay(); }
+    if (t.id === 'fr-fog') mp.cfg.fog = t.checked;
+    if (['fr-mode', 'fr-bots', 'fr-one', 'fr-fog'].includes(t.id)) { send({ t: 'cfg', cfg: mp.cfg }); renderOverlay(); }
   });
   root.addEventListener('input', e => { if (e.target.id === 'fr-gif-q') { clearTimeout(gifT); gifT = setTimeout(() => gifSearch(e.target.value.trim()), 350); } });
   root.addEventListener('keydown', e => { if (e.target.id === 'fr-msg' && e.key === 'Enter') { e.preventDefault(); say(); } if (e.target.id === 'fr-msg' && e.key === 'Escape') openChat(false); });
@@ -476,7 +488,7 @@ export function initFriends(root, app) {
     if (app.view !== 'friends' || /input|select|textarea/i.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
     if (e.key === 'Enter' && mp.room) { e.preventDefault(); openChat(true); return; }
     if (!mp.playing || !mp.s || mySeat() == null) return;
-    const o = ORDERS.find(x => x[3] === e.key);
+    const o = ALL_KEYS.find(x => x[3] === e.key);
     if (o) { e.preventDefault(); command({ a: o[0], target: o[0] === 7 ? +($('#fr-target', root)?.value ?? -1) : null }); }
     else if (e.key === 'a' || e.key === 'A') { if (mp.use3d && document.activeElement?.classList.contains('sb-gl')) return; mp.sel.clear(); for (const u of fighters(mp.s)) mp.sel.add(u.id); renderBar(); }
     else if (e.key === 'Escape') { mp.sel.clear(); renderBar(); }

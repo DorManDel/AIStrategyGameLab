@@ -10,7 +10,7 @@ import { createMatch, endPhase } from '../core/game.js';
 import { applyStrategicAction } from './actions.js';
 import { newRecord, recordAI, finishRecord, encodeRecord } from '../core/replay.js';
 
-const SCRIPTED = ['random-valid', 'rush', 'turtle', 'warlord'];   // warlord: the extra opponent outside Table 11
+const SCRIPTED = ['random-valid', 'rush', 'turtle', 'warlord', 'warlord-evo'];   // warlord(-evo): extra opponents outside Table 11; the model loses to warlord-evo, so those games teach the most
 const reserved = s => (s >= 10001 && s <= 10040) || (s >= 20001 && s <= 20100);   // validation and test seeds stay unseen
 let running = false, pairs = [], n = 0, delay = 50;
 

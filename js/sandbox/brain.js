@@ -6,6 +6,7 @@
 // than its full strength.
 
 const A = { WAIT: 0, TRAIN_WORKER: 1, TRAIN_SOLDIER: 2, BUILD_BARRACKS: 3, BUILD_TOWER: 4, EXPAND: 5, ATTACK_UNITS: 6, ATTACK_BASE: 7, DEFEND: 8, RETREAT: 9 };
+const FIGHTER_KINDS = ['soldier', 'archer', 'knight', 'catapult'];
 export const BRAIN_ACTIONS = Object.keys(A);
 const clip = v => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 const md = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -14,7 +15,7 @@ const md = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
  *  EXPAND (Workers dig by themselves). At most 8 Workers: Sandbox income is slower, and 12 left no Gold for an army. */
 export function sandboxMask(s, f, costs) {
   const mine = s.entities.filter(e => e.owner === f.id);
-  const workers = mine.filter(e => e.kind === 'worker').length, army = mine.filter(e => e.kind === 'soldier' || e.kind === 'archer').length;
+  const workers = mine.filter(e => e.kind === 'worker').length, army = mine.filter(e => FIGHTER_KINDS.includes(e.kind)).length;
   const towers = mine.filter(e => e.kind === 'tower').length;
   const foes = s.entities.some(e => e.hp > 0 && e.owner !== f.id && (e.owner < 0 || s.factions[e.owner].team !== f.team) && e.kind !== 'base' && e.kind !== 'tower');
   return [1, +(f.gold >= costs.worker && workers < 8), +(f.gold >= costs.soldier && army < 12), 0, +(f.gold >= costs.tower && towers < 3 && army >= 1),
@@ -31,7 +32,7 @@ export function sandboxFeatures(s, f, costs, mask) {
   const q = eb ? s.factions[eb.owner] : null;                      // the nearest enemy army; null: only the horde
   const mine = s.entities.filter(e => e.owner === f.id);
   const theirs = s.entities.filter(e => (q ? e.owner === q.id : e.owner < 0));
-  const fighters = l => l.filter(e => e.kind === 'soldier' || e.kind === 'archer' || e.kind === 'monster');
+  const fighters = l => l.filter(e => FIGHTER_KINDS.includes(e.kind) || e.kind === 'monster');
   const myArmy = fighters(mine), enArmy = fighters(theirs);
   const hp = l => l.reduce((a, e) => a + e.hp, 0);
   const mines = []; for (let i = 0; i < s.W * s.H; i++) if (s.terrain[i] === 4 && s.gold[i] > 0) mines.push(i);
