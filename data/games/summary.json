@@ -1,0 +1,59 @@
+{
+ "after": 8297,
+ "kept": 8285,
+ "rejected": 12,
+ "byKind": {
+  "auto": 8285
+ },
+ "pairs": {
+  "turtle vs model:sb3-rv-1m": {
+   "n": 1332,
+   "p1": 7,
+   "p2": 1325,
+   "draw": 0
+  },
+  "model:sb3-rv-1m vs rush": {
+   "n": 1329,
+   "p1": 1327,
+   "p2": 2,
+   "draw": 0
+  },
+  "model:sb3-rv-1m vs random-valid": {
+   "n": 1342,
+   "p1": 1151,
+   "p2": 191,
+   "draw": 0
+  },
+  "model:sb3-rv-1m vs turtle": {
+   "n": 1330,
+   "p1": 1263,
+   "p2": 67,
+   "draw": 0
+  },
+  "rush vs model:sb3-rv-1m": {
+   "n": 1330,
+   "p1": 0,
+   "p2": 1330,
+   "draw": 0
+  },
+  "random-valid vs model:sb3-rv-1m": {
+   "n": 1331,
+   "p1": 78,
+   "p2": 1253,
+   "draw": 0
+  },
+  "browser-dqn vs random-valid": {
+   "n": 3,
+   "p1": 0,
+   "p2": 3,
+   "draw": 0
+  },
+  "rush vs random-valid": {
+   "n": 288,
+   "p1": 0,
+   "p2": 288,
+   "draw": 0
+  }
+ },
+ "updated": "2026-12-31T02:11:08.309Z"
+}
