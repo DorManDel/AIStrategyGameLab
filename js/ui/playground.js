@@ -77,6 +77,30 @@ export function initPlayground(root, app) {
     ui.notice = { info: true, text: `Coach (${pol.name}): ${ADVICE[adv.best.action]}${why}${alt ? ` Next best: ${alt}.` : ''}` };
     refresh();
   }
+  // ---- duel with a friend (Friends tab): both browsers play the same match from the same seed; each phase's
+  // orders go to the other browser, which applies them with the same engine, so the two stay identical (lockstep)
+  app.startDuel = ({ side, seed, dynamic = true, turnLimit = 200, names, send }) => {
+    clearTimeout(ui.timer); ui.running = false;
+    Object.assign(app.settings, { seed, dynamic, turnLimit, spectator: false });
+    ui.duel = { side, names, send }; ui.duelStarting = true;
+    newMatch();
+    ui.notice = { info: true, text: `Duel with ${names[1 - side]}: you are ${side === 0 ? 'Blue (you move first)' : 'Red (Blue moves first)'}. The assignment's rules: 3 orders a phase, 200 turns.` };
+    refresh();
+  };
+  app.duelPhase = (k, cmds) => {
+    const s = app.match;
+    if (!ui.duel || !s || s.result || s.active === ui.duel.side) return;
+    if (ui.rec.ph.length !== k) { ui.notice = { ok: false, text: `The duel is out of step (phase ${k}, here ${ui.rec.ph.length}). Start a new duel from the Friends tab.` }; refresh(); return; }
+    const snap = snapshot(), p = s.active;
+    ui.recapFrom = s.events.length;
+    for (const cmd of cmds || []) { const r = issueCommand(s, p, cmd); if (!r.ok) { ui.notice = { ok: false, text: 'An order from your friend was refused here: the duel is out of step. Start a new one.' }; break; } }
+    recordHuman(ui.rec, p, cmds || []);
+    endPhase(s); sfx('phase');
+    buildRecap(s, p);
+    afterPhase(snap);
+    refresh();
+  };
+  app.duelEnd = why => { if (ui.duel) { ui.duel = null; ui.notice = { info: true, text: why || 'The duel ended.' }; refresh(); } };
   app.currentReplayCode = async () => (ui.rec ? encodeRecord(ui.rec) : null);   // for the Report button
   app.pg = ui;
 
@@ -85,12 +109,14 @@ export function initPlayground(root, app) {
     clearTimeout(ui.timer); ui.running = false;
     const st = app.settings;
     const cfg = makeConfig({ dynamicObstacles: { enabled: st.dynamic }, match: { turnLimit: st.turnLimit || 200 } });
-    app.match = createMatch(cfg, st.seed, { controllers: st.spectator ? ['ai', 'ai'] : ['human', 'ai'] });
-    app.policies = [st.spectator ? st.p1policy : null, st.opponent];
+    if (!ui.duelStarting) ui.duel = null;        // any other new match ends a duel with a friend
+    ui.duelStarting = false;
+    app.match = createMatch(cfg, st.seed, { controllers: ui.duel ? ['human', 'human'] : st.spectator ? ['ai', 'ai'] : ['human', 'ai'] });
+    app.policies = ui.duel ? [null, null] : [st.spectator ? st.p1policy : null, st.opponent];
     stopReplay();
-    ui.rec = newRecord({ seed: st.seed, dynamic: st.dynamic, turnLimit: st.turnLimit || 200, controllers: app.match.players.map(p => p.controller), names: st.spectator ? app.policies.slice() : [humanName(), app.policies[1]] });
+    ui.rec = newRecord({ seed: st.seed, dynamic: st.dynamic, turnLimit: st.turnLimit || 200, controllers: app.match.players.map(p => p.controller), names: ui.duel ? ui.duel.names.map(n => `human:${String(n).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20)}`) : st.spectator ? app.policies.slice() : [humanName(), app.policies[1]] });
     Object.assign(ui, { sel: [], mode: 'auto', notice: null, lastAI: [null, null], anim: null, shots: [], flash: [], phaseCmds: [], recap: null, multi: false, learned: null });
-    ui.learnRec = !st.spectator && learningOn() ? createRecorder(app.match, 1, st.opponent) : null;
+    ui.learnRec = !st.spectator && !ui.duel && learningOn() ? createRecorder(app.match, 1, st.opponent) : null;
     if (ui.learnRec && app.match.active === 0) ui.learnRec.humanStart();
     app.bus.emit('match', app.match);
     if (st.spectator) { ui.running = true; scheduleAI(500); }
@@ -141,7 +167,10 @@ export function initPlayground(root, app) {
       ui.running = false;
       if (ui.rec && !ui.replay && !ui.rec.end) {
         finishRecord(ui.rec, s); saveRecent(ui.rec);
-        if (!app.settings.spectator) {
+        if (ui.duel) {
+          const won = s.result.winner === ui.duel.side, other = ui.duel.names[1 - ui.duel.side];
+          ui.notice = { info: true, text: s.result.winner == null || s.result.winner < 0 ? `Draw against ${other}.` : won ? `You beat ${other}!` : `${other} won this duel.` };
+        } else if (!app.settings.spectator) {
           const outcome = s.result.winner === 0 ? 'win' : s.result.winner == null || s.result.winner < 0 ? 'draw' : 'loss';
           addToTally(app.policies[1], outcome, s.turn);
           const lv = app.campaign != null ? LEVELS[app.campaign] : null;
@@ -178,7 +207,9 @@ export function initPlayground(root, app) {
     if (!s || s.result || ui.aiBusy || ui.replay || s.players[s.active].controller !== 'human') return;
     const snap = snapshot();
     ui.recapFrom = s.events.length; ui.orderEnds = [];
+    if (ui.duel && s.active !== ui.duel.side) return;
     if (ui.rec) recordHuman(ui.rec, s.active, ui.phaseCmds.map(x => x.cmd));
+    if (ui.duel) ui.duel.send({ t: 'phase', k: ui.rec.ph.length - 1, cmds: ui.phaseCmds.map(x => x.cmd), turn: s.turn });
     if (ui.learnRec) ui.learnRec.humanEnd(ui.phaseCmds.map(x => x.cmd));
     sfx('phase'); endPhase(s);
     Object.assign(ui, { notice: null, mode: 'auto', phaseCmds: [], sel: [], touchPreview: -1 });
@@ -252,7 +283,7 @@ export function initPlayground(root, app) {
     if (x < 0 || y < 0 || x >= s.map.width || y >= s.map.height) return -1;
     return y * s.map.width + x;
   }
-  const humanSide = () => (app.settings.spectator || ui.replay ? -1 : 0);
+  const humanSide = () => (ui.replay ? -1 : ui.duel ? ui.duel.side : app.settings.spectator ? -1 : 0);
   const canCommand = () => {
     const s = app.match;
     return s && !s.result && !ui.aiBusy && s.active === humanSide() && s.players[s.active].controller === 'human';
@@ -659,7 +690,7 @@ export function initPlayground(root, app) {
   async function saveRecent(rec) {
     try {
       const code = await encodeRecord(rec);
-      shareGame(rec, code, rec.ctl?.includes('human') ? 'human' : 'auto');
+      if (!(ui.duel && ui.duel.side === 1)) shareGame(rec, code, rec.ctl?.includes('human') ? 'human' : 'auto');   // a duel is shared once, by Blue
       const list = [{ code, names: rec.names, end: rec.end, at: rec.at, seed: rec.seed }, ...recent()].slice(0, RECENT_MAX);
       localStorage.setItem(RECENT_KEY, JSON.stringify(list));
       renderReplay();
@@ -781,7 +812,7 @@ export function initPlayground(root, app) {
   function renderHud(s) {
     const chip = p => {
       const pl = s.players[p], base = baseOf(s, p), you = p === humanSide();
-      const name = you ? 'You' : pl.controller === 'human' ? `Player ${p + 1}` : POLICIES[app.policies[p]]?.name || 'AI';
+      const name = ui.duel ? `${ui.duel.names[p]}${you ? ' (you)' : ''}` : you ? 'You' : pl.controller === 'human' ? `Player ${p + 1}` : POLICIES[app.policies[p]]?.name || 'AI';
       const hp = base ? base.hp : 0;
       return `<div class="hud-p ${s.active === p && !s.result ? 'active' : ''}" style="--c:${COLORS.p[p]}" data-tip="Player ${p + 1}${pl.controller === 'ai' ? (POLICIES[app.policies[p]]?.trained ? ` · ${POLICIES[app.policies[p]].name}: a trained model (DQN)` : ` · ${POLICIES[app.policies[p]]?.name || 'AI'}: scripted (fixed rules, not a trained model)`) : ''}\nScore ${score(s, p).toFixed(0)} = Base HP + 0.5 × unit and structure value + 0.02 × Gold\nBarracks ${countKind(s, p, 'barracks')}/2 · Towers ${countKind(s, p, 'tower')}/3">
         <div class="hud-name"><span class="dot"></span><b>${esc(name)}</b>${pl.controller === 'ai' ? `<span class="tiny dim">${POLICIES[app.policies[p]]?.trained ? 'trained DQN' : 'scripted'}</span>` : ''}</div>
@@ -822,6 +853,7 @@ export function initPlayground(root, app) {
     if (ui.replay) return { tone: 'info', text: `Replay: phase ${ui.replay.k} of ${ui.replay.r.length}, turn ${s.turn}. Use the Replay card to step, play or jump; nothing you do changes it.` };
     if (s.result) return { tone: 'ok', text: 'The match is over. Start a new one from the result card or the setup button.' };
     if (me < 0) return { tone: 'info', text: `Spectating: ${POLICIES[app.policies[0]].name} (blue) against ${POLICIES[app.policies[1]].name} (red). ${[0, 1].map(p => `${POLICIES[app.policies[p]].name}: ${POLICIES[app.policies[p]]?.trained ? 'a trained model' : 'scripted rules'}`).join(' · ')}.`, spectator: true };
+    if (ui.duel && s.active !== me) return { tone: 'wait', text: `<b>${esc(ui.duel.names[s.active])}</b> is playing their phase… (a duel with a friend: Friends tab for the chat)` };
     if (s.active !== me || ui.aiBusy) return { tone: 'wait', text: `${POLICIES[app.policies[s.active]]?.name || 'The opponent'} is playing its phase…` };
     const left = commandsLeft(s, me);
     if (ui.mode.startsWith('build')) return { tone: 'info', text: `Tap a <b>green</b> cell for the ${ui.mode === 'build-tower' ? 'Tower' : 'Barracks'}. The nearest Worker walks there and builds it. Esc or the button again cancels.` };

@@ -54,7 +54,10 @@ export class Room {
       case 'avatar':                                              // a small picture (data URL), passed on, not stored
         if (typeof m.data === 'string' && m.data.length <= 40000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.data)) this.broadcast({ t: 'avatar', from: me.id, data: m.data }, me.id);
         break;
-      case 'cfg': case 'start': case 'state': case 'end':          // only the host runs the game
+      case 'phase':                                               // a duel: one player's orders for one phase, to the other
+        if (Array.isArray(m.cmds) && m.cmds.length <= 3 && Number.isInteger(m.k)) this.broadcast({ t: 'phase', k: m.k, cmds: m.cmds, from: me.id }, me.id);
+        break;
+      case 'cfg': case 'start': case 'state': case 'end': case 'duelstart':   // only the host runs the game
         if (isHost) this.broadcast({ ...m, from: me.id }, me.id);
         break;
       case 'cmd': {                                               // a player's order goes to the host only

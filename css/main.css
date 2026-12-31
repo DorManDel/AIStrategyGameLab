@@ -793,3 +793,8 @@ body:has(#view-friends.active) .fb-fab { bottom: 84px; }
 .sb-side .scroll-box, .scroll-box { overflow-x: auto; }
 .sb-side .card.row { flex-wrap: wrap; }
 @media (max-width: 600px) { .sb-side select.input { max-width: 100%; } .tbl th, .tbl td { padding-left: 4px; padding-right: 4px; } }
+.fr-game { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fr-game-btn { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.03); color: var(--text); cursor: pointer; }
+.fr-game-btn.on { border-color: var(--purple, #a78bfa); background: rgba(139,92,246,.16); }
+.fr-game-btn:disabled { cursor: default; } .fr-game-btn:disabled:not(.on) { opacity: .5; }
+.fr-game-btn .tiny { color: var(--muted, #9aa3b8); }

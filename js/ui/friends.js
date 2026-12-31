@@ -39,7 +39,7 @@ function humanBrain(owner) {
 }
 
 export function initFriends(root, app) {
-  const mp = { ws: null, room: null, me: null, host: null, players: [], avatars: {}, seats: {}, chat: [], unread: 0, cfg: { mode: 'ffa', bots: 2, one: null, fog: true },
+  const mp = { ws: null, room: null, me: null, host: null, players: [], avatars: {}, seats: {}, chat: [], unread: 0, cfg: { game: 'kingdoms', mode: 'ffa', bots: 2, one: null, fog: true },
     playing: false, client: false, s: null, bg: null, sel: new Set(), chatOpen: false, use3d: false, g3: null, status: null, lastSent: 0, lastFull: 0, acc: 0, last: 0 };
   let name = load(NAME_KEY), avatar = load(AVATAR_KEY) || null;
   app.friends = mp;                               // debugging aid (console: __app.friends)
@@ -120,6 +120,8 @@ export function initFriends(root, app) {
       case 'start': mp.seats = m.seats; mp.playing = true; mp.client = true; mp.s = applySnapshot(null, m.snap); mp.bg = null; mp.sel.clear(); sysChat(`Game started: ${MODES[m.snap.mode]}.`); break;
       case 'state': if (mp.client && mp.s) { const fresh = !!m.snap.terrain && (m.snap.W !== mp.s.W); mp.s = applySnapshot(m.snap.terrain ? mp.s : mp.s, m.snap); if (fresh) mp.bg = null; renderHud(); } break;
       case 'cmd': if (isHost() && mp.playing) hostCommand(mp.seats[m.from], m); break;
+      case 'duelstart': { const side = m.sides?.[mp.me]; if (side === 0 || side === 1) beginDuel(side, m); break; }
+      case 'phase': app.duelPhase?.(m.k, m.cmds); break;
     }
     if (m.t !== 'state' && m.t !== 'chat') renderAll();
   }
@@ -213,8 +215,23 @@ export function initFriends(root, app) {
   }
   const avatarHtml = (src, letter = '?', cls = '') => src ? `<img class="fr-av ${cls}" src="${src}" alt="">` : `<span class="fr-av fr-av-dot ${cls}">${esc(letter[0] || '?')}</span>`;
 
+  // ---- duel: the assignment's game, 1 against 1, turn by turn, in the Playground (lockstep: see playground.js)
+  function startDuel() {
+    const other = mp.players.find(p => p.id !== mp.me); if (!other) return;
+    let seed; do { seed = 1 + Math.floor(Math.random() * 99999); } while ((seed >= 10001 && seed <= 10040) || (seed >= 20001 && seed <= 20100));   // never a validation or test seed
+    const m = { t: 'duelstart', seed, dynamic: true, turnLimit: 200, sides: { [mp.me]: 0, [other.id]: 1 }, names: [playerName(mp.me), playerName(other.id)] };
+    send(m); beginDuel(0, m);
+  }
+  function beginDuel(side, m) {
+    mp.playing = false; mp.duel = true;
+    sysChat(`Duel started: ${esc(m.names[0])} (Blue) against ${esc(m.names[1])} (Red), in the Playground.`);
+    location.hash = 'playground';
+    setTimeout(() => app.startDuel?.({ side, seed: m.seed, dynamic: m.dynamic, turnLimit: m.turnLimit, names: m.names, send }), 50);
+  }
+
   // ---- the game (host)
   function startGame() {
+    if (mp.cfg.game === 'duel') { startDuel(); return; }
     const humans = mp.players.slice(0, 6);
     let ids = humans.map(p => p.id);
     if (mp.cfg.mode === 'onevsall' && mp.cfg.one && ids.includes(mp.cfg.one)) ids = [mp.cfg.one, ...ids.filter(id => id !== mp.cfg.one)];
@@ -387,17 +404,21 @@ export function initFriends(root, app) {
     const st = mp.status === 'in' ? '' : mp.status === 'connecting' ? '<p class="small">Connecting…</p>' : '<p class="small" style="color:var(--bad)">Disconnected. <button class="btn small" id="fr-retry">Reconnect</button></p>';
     const res = mp.s?.result ? `<div class="fr-result" style="color:${mp.s.result.color || 'var(--gold)'}">${esc(mp.s.result.text)}</div>` : '';
     const players = mp.players.map(p => `<li>${avatarHtml(mp.avatars[p.id], p.name)}<b>${esc(p.name)}</b>${p.id === mp.host ? ' 👑' : ''}${p.id === mp.me ? ' <span class="dim">(you)</span>' : ''}</li>`).join('');
-    const hostCtl = isHost() ? `<div class="row" style="gap:8px;flex-wrap:wrap;justify-content:center">
+    const duel = mp.cfg.game === 'duel', two = mp.players.length === 2;
+    const gamePick = `<div class="fr-game">${[['kingdoms', '⚔️ Kingdoms', '2-6 kingdoms, real time, bots fill empty places'], ['duel', '♟️ Duel 1 on 1', "the assignment's game, turn by turn, 3 orders a phase"]].map(([k, t, d]) => `<button class="fr-game-btn${mp.cfg.game === k ? ' on' : ''}" data-game="${k}" ${isHost() ? '' : 'disabled'}><b>${t}</b><span class="tiny">${d}</span></button>`).join('')}</div>`;
+    const hostCtl = isHost() && duel ? `${two ? '' : '<p class="small" style="margin:0;color:var(--gold)">A duel needs exactly 2 players in the room.</p>'}
+      <button class="btn primary big" id="fr-start"${two ? '' : ' disabled'}>${icon('play')}Start the duel</button>`
+      : isHost() ? `<div class="row" style="gap:8px;flex-wrap:wrap;justify-content:center">
         <label class="small">Mode <select class="input" id="fr-mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}"${mp.cfg.mode === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
         ${mp.cfg.mode === 'onevsall' ? `<label class="small">The one <select class="input" id="fr-one">${mp.players.map(p => `<option value="${p.id}"${mp.cfg.one === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
         <label class="small">Bot kingdoms <select class="input" id="fr-bots">${[0, 1, 2, 3, 4].map(b => `<option${+mp.cfg.bots === b ? ' selected' : ''}>${b}</option>`).join('')}</select></label>
         <label class="toggle tiny" data-tip="Fog of war: you see only around your own units, castles and towers (your team mates' too)"><input type="checkbox" id="fr-fog"${mp.cfg.fog ? ' checked' : ''}>Fog of war</label></div>
       <button class="btn primary big" id="fr-start">${icon('play')}${mp.s?.result ? 'Play again' : 'Start the game'}</button>`
-      : `<p class="small dim" style="margin:0">${MODES[mp.cfg.mode]} · ${mp.cfg.bots} bot kingdoms${mp.cfg.fog ? ' · fog of war' : ''} · waiting for ${esc(playerName(mp.host))} to start…</p>`;
+      : `<p class="small dim" style="margin:0">${duel ? 'Duel 1 on 1 (the assignment\'s game)' : `${MODES[mp.cfg.mode]} · ${mp.cfg.bots} bot kingdoms${mp.cfg.fog ? ' · fog of war' : ''}`} · waiting for ${esc(playerName(mp.host))} to start…</p>`;
     o.innerHTML = `<div class="glass fr-card stack">${res}
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">Room <span class="mono">${mp.room}</span></h2><button class="btn small" id="fr-leave">Leave</button></div>${st}
       <div class="row" style="gap:6px"><input class="input mono tiny" readonly value="${esc(link())}" style="flex:1"><button class="btn small" id="fr-copy">Copy link</button>${navigator.share ? '<button class="btn small" id="fr-share">Share</button>' : ''}</div>
-      <ul class="fr-players">${players}</ul>${hostCtl}
+      <ul class="fr-players">${players}</ul>${gamePick}${hostCtl}
       <p class="tiny dim" style="margin:0">In the game: click a fighter (or drag a box) to select, click the map to move or an enemy to attack; the buttons below command the whole kingdom.</p></div>`;
   }
   function renderHud() {
@@ -470,6 +491,7 @@ export function initFriends(root, app) {
     if (b.dataset.emoji) { const i = $('#fr-msg', root); i.value += b.dataset.emoji; i.focus(); }
     if (b.dataset.sticker) say({ t: 'chat', sticker: b.dataset.sticker });
     if (b.dataset.gif) say({ t: 'chat', gif: b.dataset.gif });
+    if (b.dataset.game && isHost()) { mp.cfg.game = b.dataset.game; send({ t: 'cfg', cfg: mp.cfg }); renderOverlay(); }
     if (b.dataset.order) command({ a: +b.dataset.order, target: +b.dataset.order === 7 ? +($('#fr-target', root)?.value ?? -1) : null });
   });
   root.addEventListener('change', e => {
