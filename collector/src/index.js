@@ -1,10 +1,13 @@
 // Game collector for AI Strategy Game Lab (Cloudflare Worker + D1).
 //   POST /v1/games   {code, kind, names:[p0,p1], winner, turn, client}   from the site, only with the player's consent
+//   GET  /v1/room/<CODE>  (WebSocket) a multiplayer Sandbox room, see room.js
 //   GET  /v1/leaderboard   human players ('human' or 'human:<nickname>') per opponent
 //   GET  /v1/stats   counts and win rates per pairing (public, aggregate only)
 //   GET  /v1/games?after=<id>&limit=<n>   new games for the nightly training job (Authorization: Bearer READ_KEY)
 // Stores the replay code and its summary, nothing else: no IP, no name. The nightly job replays every code and
 // drops any that does not rebuild, so a bad upload cannot reach training.
+
+export { Room } from './room.js';
 
 const ORIGINS = ['https://dormandel.github.io', 'http://localhost:8765', 'http://127.0.0.1:8765'];
 const MAX_CODE = 12000, MAX_ROWS = 500000;
@@ -22,6 +25,13 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url), origin = req.headers.get('Origin') || '';
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
+
+    // multiplayer rooms (Sandbox): wss://api.dormandel.com/v1/room/<CODE>
+    const room = url.pathname.match(/^\/v1\/room\/([A-Z0-9]{4,8})$/);
+    if (room) {
+      if (!ORIGINS.includes(origin)) return new Response('origin', { status: 403 });
+      return env.ROOMS.get(env.ROOMS.idFromName(room[1])).fetch(req);
+    }
 
     if (req.method === 'POST' && url.pathname === '/v1/games') {
       if (!ORIGINS.includes(origin)) return json({ error: 'origin' }, 403, origin);

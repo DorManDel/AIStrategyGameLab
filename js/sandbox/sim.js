@@ -24,7 +24,10 @@ const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 /**
  * @param o.factions 2-6, o.mode 'ffa' | 'teams' | 'coop', o.seed, o.personalities optional array
- * @param o.brains optional array: per army null or a commander { name, decide(s, f, costs) -> action 0-9 } (brain.js)
+ * @param o.brains optional array: per army null or a commander { name, decide(s, f, costs) -> action 0-9 } (brain.js);
+ *   a commander may also set f.target (an army id) to choose whose castle its army marches on
+ * @param o.names optional array: per army a display name (a player's name in multiplayer)
+ * mode 'onevsall': army 0 alone against all the others together
  */
 export function createSandbox(o = {}) {
   const n = Math.max(2, Math.min(6, o.factions || 4)), seed = o.seed ?? 1, rng = new Rng(seed * 2654435761);
@@ -57,8 +60,8 @@ export function createSandbox(o = {}) {
     const a = a0 + (i / n) * Math.PI * 2;
     const bx = Math.round(W / 2 + Math.cos(a) * (W / 2 - 4)), by = Math.round(H / 2 + Math.sin(a) * (H / 2 - 3));
     for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const x = bx + dx, y = by + dy; if (x >= 0 && y >= 0 && x < W && y < H) terrain[y * W + x] = T.GRASS; }
-    const team = mode === 'ffa' ? i : mode === 'teams' ? i % 2 : 0;
-    factions.push({ id: i, name: FACTION_NAMES[i], color: FACTION_COLORS[i], team, personality: o.personalities?.[i] || pers[rng.int(pers.length)],
+    const team = mode === 'ffa' ? i : mode === 'teams' ? i % 2 : mode === 'onevsall' ? (i === 0 ? 0 : 1) : 0;
+    factions.push({ id: i, name: o.names?.[i] ? `${FACTION_NAMES[i]} (${o.names[i]})` : FACTION_NAMES[i], target: null, color: FACTION_COLORS[i], team, personality: o.personalities?.[i] || pers[rng.int(pers.length)],
       gold: 200, alive: true, kills: 0, lost: 0, trained: 0, harvested: 0, base: { x: bx, y: by }, attacking: false, outAt: null,
       brain: o.brains?.[i] || null, income: 0, incomeAcc: 0, lastAction: null });
     // two gold mines near each base, so every army can start
@@ -75,7 +78,8 @@ export function createSandbox(o = {}) {
     for (let k = 0; k < 3; k++) spawnNear(s, f.id, 'worker', f.base.x, f.base.y);
   }
   note(s, mode === 'coop' ? `${n} armies stand together against the horde. Waves come from the edges and grow each time.`
-    : mode === 'teams' ? `${n} armies in two teams (Blue/Green/Purple against Red/Yellow/Cyan).` : `${n} armies, every one for itself.`);
+    : mode === 'teams' ? `${n} armies in two teams (Blue/Green/Purple against Red/Yellow/Cyan).`
+    : mode === 'onevsall' ? `${factions[0].name} alone against ${n - 1} armies together.` : `${n} armies, every one for itself.`);
   return s;
 }
 
@@ -206,6 +210,8 @@ export function step(s) {
 }
 
 function nearestEnemyBase(s, e) {
+  const t = e.owner >= 0 ? s.factions[e.owner].target : null;     // a chosen target army, while it stands
+  if (t != null) { const b = s.entities.find(o => o.kind === 'base' && o.owner === t && o.hp > 0); if (b && enemies(s, e.owner, t)) return b; }
   let best = null, bd = 1e9;
   for (const o of s.entities) if (o.kind === 'base' && enemies(s, e.owner, o.owner)) { const d = dist(e, o); if (d < bd) { bd = d; best = o; } }
   return best;
@@ -257,4 +263,34 @@ export function summary(s) {
       army: mine.filter(e => e.kind === 'soldier' || e.kind === 'archer').length, towers: mine.filter(e => e.kind === 'tower').length,
       baseHp: mine.find(e => e.kind === 'base')?.hp ?? 0 };
   });
+}
+
+// ---- multiplayer: the host sends a compact copy of the state; the other players draw it (they never step it)
+export function snapshot(s, full = false) {
+  const snap = {
+    tick: s.tick, wave: s.wave, mode: s.mode, horde: s.horde, result: s.result,
+    f: s.factions.map(f => ({ id: f.id, name: f.name, color: f.color, team: f.team, personality: f.personality, gold: f.gold, alive: f.alive,
+      kills: f.kills, lost: f.lost, attacking: f.attacking, target: f.target, human: f.brain?.human ? f.brain.owner : null, brain: f.brain ? f.brain.name : null })),
+    e: s.entities.map(e => [e.id, e.kind, e.owner, e.x, e.y, e.hp, e.maxHp, e.carry || 0]),
+    shots: s.shots || [], log: s.log.slice(-40),
+    gold: [], };
+  for (let i = 0; i < s.W * s.H; i++) if (s.terrain[i] === T.GOLD) snap.gold.push(i, s.gold[i]);
+  if (full) Object.assign(snap, { W: s.W, H: s.H, terrain: Array.from(s.terrain) });
+  return snap;
+}
+/** Builds (with a full snapshot) or updates a read-only copy of the state that the renderers can draw. */
+export function applySnapshot(m, snap) {
+  if (snap.terrain) {                       // a full copy: a new map, or a refresh of the same one (keeps the 3D view)
+    if (!m || m.W !== snap.W || m.H !== snap.H) m = { W: snap.W, H: snap.H, gold: new Int32Array(snap.W * snap.H), log: [], mirror: true };
+    m.terrain = Uint8Array.from(snap.terrain);
+  }
+  if (!m) return null;
+  const goldNow = new Set();
+  for (let k = 0; k < snap.gold.length; k += 2) { m.gold[snap.gold[k]] = snap.gold[k + 1]; goldNow.add(snap.gold[k]); }
+  for (let i = 0; i < m.W * m.H; i++) if (m.terrain[i] === T.GOLD && !goldNow.has(i)) { m.terrain[i] = T.GRASS; m.gold[i] = 0; }
+  Object.assign(m, { tick: snap.tick, wave: snap.wave, mode: snap.mode, horde: snap.horde, result: snap.result, shots: snap.shots, log: snap.log });
+  m.factions = snap.f.map(f => ({ ...f, brain: f.brain ? { name: f.brain, human: f.human != null } : null, base: null }));
+  m.entities = snap.e.map(([id, kind, owner, x, y, hp, maxHp, carry]) => ({ id, kind, owner, x, y, hp, maxHp, carry }));
+  for (const f of m.factions) { const b = m.entities.find(e => e.kind === 'base' && e.owner === f.id); f.base = b ? { x: b.x, y: b.y } : f.base; }
+  return m;
 }

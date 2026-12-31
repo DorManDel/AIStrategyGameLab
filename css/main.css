@@ -681,3 +681,10 @@ tr.win td { background: rgba(52,211,153,.06); }
 .fb-dlg { max-width: 520px; width: calc(100% - 32px); color: var(--text); border: 1px solid var(--panel-hi); border-radius: 16px; padding: 18px; background: var(--panel-solid); }
 .fb-dlg::backdrop { background: rgba(0,0,0,.55); }
 .fb-dlg textarea { width: 100%; resize: vertical; font: inherit; }
+.sb-top-btn { right: 100px !important; font-weight: 600; }
+.mp-roster { list-style: none; padding: 0; margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.mp-orders { margin-top: 10px; padding: 8px; border-radius: 10px; background: rgba(255,255,255,.04); }
+.mp-orders .kbd { margin-left: 4px; opacity: .6; font-size: 10px; }
+.mp-chat { margin-top: 10px; }
+.mp-chat-log { max-height: 150px; min-height: 48px; overflow-y: auto; font-size: 13px; padding: 6px 8px; border-radius: 8px; background: rgba(0,0,0,.25); margin-bottom: 6px; overflow-wrap: anywhere; }
+#sb-mp h3 svg, .fb-dlg h3 svg { width: 18px; height: 18px; vertical-align: -3px; }

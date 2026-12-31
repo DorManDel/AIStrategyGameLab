@@ -134,7 +134,14 @@ export async function createSandbox3D(container) {
   el.addEventListener('keydown', e => { if (/^(Arrow|Key[WASDQE])/.test(e.code)) { keys.add(e.code); e.preventDefault(); } });
   el.addEventListener('keyup', e => keys.delete(e.code));
   el.addEventListener('blur', () => keys.clear());
-  el.addEventListener('dblclick', () => Object.assign(goal, { yaw: 0.6, pitch: 0.95, tx: 0, tz: 0, dist: Math.max(W, H) * 0.8 }));
+  el.addEventListener('dblclick', () => { topSaved = null; Object.assign(goal, { yaw: 0.6, pitch: 0.95, tx: 0, tz: 0, dist: Math.max(W, H) * 0.8 }); });
+  // top view: straight down on the whole map, like the 2D board; pressing it again goes back to the last view
+  let topSaved = null;
+  function top(on = !topSaved) {
+    if (on && !topSaved) { topSaved = { ...goal }; Object.assign(goal, { yaw: 0, pitch: 1.553, tx: 0, tz: 0, dist: Math.max(W, H * 1.25) * 0.95 }); }
+    else if (!on && topSaved) { Object.assign(goal, topSaved); topSaved = null; }
+    return !!topSaved;
+  }
   function moveKeys(dt) {
     const v = goal.dist * 0.9 * dt, c = Math.cos(goal.yaw), sn = Math.sin(goal.yaw);
     let f = 0, r = 0;
@@ -209,6 +216,8 @@ export async function createSandbox3D(container) {
       resize(); frame();
     },
     show(on) { el.style.display = on ? 'block' : 'none'; },
+    /** Toggles the top view (or sets it with on = true / false); returns whether it is on. */
+    top,
     dispose() { renderer.dispose(); el.remove(); },
   };
 }

@@ -5,6 +5,8 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "asgl-games", "database_id": "7da8ea94-ea75-4963-9728-414fdb1d75b9" }
   ],
+  "durable_objects": { "bindings": [ { "name": "ROOMS", "class_name": "Room" } ] },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["Room"] } ],
   "routes": [ { "pattern": "api.dormandel.com", "custom_domain": true } ],
   "observability": { "enabled": false }
 }
