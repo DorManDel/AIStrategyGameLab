@@ -73,7 +73,7 @@ export function initFeedback(app) {
       app.bus?.emit?.('sharing');
       c.remove();
     });
-    const tryShow = () => (document.querySelector('dialog[open], .welcome') ? setTimeout(tryShow, 2000) : c.showModal());
+    const tryShow = () => (document.querySelector('dialog[open], .welcome, .tut-card') ? setTimeout(tryShow, 2000) : c.showModal());
     setTimeout(tryShow, 1500);
   }
 }

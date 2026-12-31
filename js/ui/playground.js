@@ -18,6 +18,7 @@ import { createRecorder, learnFromGame, learningOn, setLearning, learnState } fr
 import { sfx, soundOn, setSound, wakeSound } from './sound.js';
 import { newRecord, recordAI, recordHuman, finishRecord, replayer, encodeRecord, decodeRecord } from '../core/replay.js';
 import { POLICIES } from '../policies/scripted.js';
+import { loadWinProb, winProb, winProbInfo } from '../ai/winprob.js';
 import { drawTerrain, drawEntity, drawPath, drawTag, drawStatus, highlightCells, outlineCell, drawCombat } from './board.js';
 import { GROUND_CELL, drawIsoTerrain, makeCamera, turnCamera, zoomCamera, stepCamera, setCamera, rotateCamera, clampZoom, toggleTopView, resetCamera, focusCamera, layout, unproject, cellAt, drawGround, drawStanding, drawCompass } from './iso.js';
 import { $, $$, icon, esc, fitCanvas, COLORS } from './dom.js';
@@ -47,6 +48,15 @@ export function initPlayground(root, app) {
     running: false, lastAI: [null, null], showRoutes: true, pointerType: 'mouse', cam: makeCamera(Number(new URLSearchParams(location.search).get('turn')) || 0), layout: null, camT: 0,
     phaseCmds: [], recap: null, recapFrom: 0, tutStep: -1,
   };
+  ui.winOn = localStorage.getItem('asgl.winmeter') !== '0';
+  // win-probability meter (extra): a small network trained on the collected games (js/ai/winprob.js)
+  function winMeter(s) {
+    if (!ui.winOn) return '';
+    const p = winProb(s); if (p == null) return '';
+    const b = Math.round(p * 100), info = winProbInfo();
+    return `<div class="win-meter" data-tip="Win chance, from a small network trained on ${info?.games ?? 'the'} collected games (right on ${Math.round((info?.accuracy ?? 0) * 100)}% of held-out positions; most are AI-against-AI games, so it is a guide, not a promise). An extra, outside the SRS. Turn it off in the match setup.">
+      <span class="wm-b" style="width:${b}%"></span><span class="wm-t">${b}% · ${100 - b}%</span></div>`;
+  }
   app.currentReplayCode = async () => (ui.rec ? encodeRecord(ui.rec) : null);   // for the Report button
   app.pg = ui;
 
@@ -699,6 +709,7 @@ export function initPlayground(root, app) {
         </div>`;
     }
     html += `<label class="toggle tiny" data-tip="At the end of each match you play, your personal model ('Browser DQN', Your model) trains on the opponent's decisions and on your own phases, each labelled with the closest of the 10 actions, so it also learns to play like you. Kept in this browser."><input type="checkbox" id="pg-learn"${learningOn() ? ' checked' : ''}>Every game I play teaches the model (${learnState().games} so far)</label>`;
+    html += `<label class="toggle tiny" data-tip="A bar under the turn counter: Blue's and Red's chance to win now, from a network trained on the collected games (an extra)"><input type="checkbox" id="pg-winmeter"${ui.winOn ? ' checked' : ''}>Win-chance meter</label>`;
     html += `<label class="toggle tiny" data-tip="Off by default. Sends each finished game's replay code, who played and the result to the project's collector for training and evaluation. No name, account or IP is stored."><input type="checkbox" id="pg-share"${sharing() ? ' checked' : ''}>Share my finished games with the project</label>`;
     const list = recent();
     if (list.length) {
@@ -753,6 +764,7 @@ export function initPlayground(root, app) {
     };
     const N = s.cfg.dynamicObstacles.everyNTurns;
     const next = s.cfg.dynamicObstacles.enabled ? (N - (s.turn % N)) % N : null;
+    if (ui.winOn && winProb(s) == null) loadWinProb().then(ok => ok && app.match && renderHud(app.match));
     const phaseTxt = s.result ? 'Match over' : s.active === humanSide() ? 'Your phase' : `Player ${s.active + 1}'s phase`;
     $('#pg-hud', root).innerHTML = `
       ${chip(0)}
@@ -761,6 +773,7 @@ export function initPlayground(root, app) {
         <div class="phase-pills"><span class="on p0"></span><span class="${s.active === 1 ? 'on p1' : ''}"></span></div>
         <div class="tiny ${s.active === 0 ? 'c-blue' : 'c-red'}">${phaseTxt}</div>
         ${next !== null ? `<div class="tiny dim hide-xs">map change ${next === 0 ? 'this turn' : `in ${next}`}</div>` : ''}
+        ${winMeter(s)}
       </div>
       ${chip(1)}
       <div class="hud-btns">
@@ -1063,6 +1076,7 @@ export function initPlayground(root, app) {
     if (b.id === 'pg-step') { ui.running = false; clearTimeout(ui.timer); ui.aiBusy = false; aiTurn(); }
   });
   root.addEventListener('input', e => { if (e.target.id === 'pg-speed') app.settings.speed = +e.target.value; });
+  root.addEventListener('change', e => { if (e.target.id === 'pg-winmeter') { ui.winOn = e.target.checked; localStorage.setItem('asgl.winmeter', ui.winOn ? '1' : '0'); if (app.match) renderHud(app.match); } });
   root.addEventListener('change', e => { if (e.target.id === 'pg-share') { setSharing(e.target.checked); renderReplay(); } if (e.target.id === 'pg-learn') { setLearning(e.target.checked); renderReplay(); } if (e.target.id === 'pg-loop') { ui.loop = e.target.checked; ui.loopN = 0; ui.loopScore = [0, 0, 0]; if (ui.loop && app.match?.result) newMatch(); refresh(); } });
   root.addEventListener('input', e => { if (e.target.id === 'pg-rp-slider') { const k = +e.target.value; playReplay(false); seek(k); } });
   root.addEventListener('change', e => {
