@@ -66,3 +66,31 @@ def test_opponent_pool_draws_per_match_from_the_seed():
         assert all(e.reset(seed=s)[1]["opponent"] == o for s, o in seen.items())   # same seed, same opponent
     finally:
         e.close()
+
+
+def test_model_and_self_opponents_play():
+    """Self-play (SRS D-06, optional): a site model file as the opponent, and 'self' replaced during training."""
+    from pathlib import Path
+    m = Path(__file__).resolve().parents[2] / "models" / "sb3-rv-1m.json"
+    e = StrategyEnv(opponent="model:sb3-rv-1m,self", self_path=str(m), opponent_eps=0.1)
+    try:
+        seen = set()
+        for seed in range(1, 9):
+            _, info = e.reset(seed=seed)
+            seen.add(info["opponent"])
+            e.step(0)
+        assert seen == {"model:sb3-rv-1m", "self"}
+        e.set_self(str(m))
+        e.step(0)
+    finally:
+        e.close()
+
+
+def test_reward_override_changes_time_cost():
+    a, b = StrategyEnv(), StrategyEnv(reward={"timeCost": -0.05})
+    try:
+        a.reset(seed=4); b.reset(seed=4)
+        ra, rb = a.step(0)[1], b.step(0)[1]
+        assert abs((ra - rb) - 0.04) < 1e-9
+    finally:
+        a.close(); b.close()

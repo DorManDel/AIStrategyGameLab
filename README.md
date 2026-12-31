@@ -88,6 +88,16 @@ match draws one from its seed, as M6's `OpponentSampler`), then plays the new mo
 same 100 unseen test matches per opponent. Only if the new one wins more is it committed to `models/` and marked
 `best` in `models/index.json`; the site shows it at once. Every round, promoted or not, is added to
 `models/history.json`, and its table appears in the run's summary. By hand: `cd python && python auto_train.py`.
+
+**Self-play (an optional extension in the SRS, D-06; on by default in the nightly round).** The scripted opponents
+became too easy (the best model wins 90-100% against them), so `--self-play` starts the new model from the current
+best one's weights and adds two opponents to the mix: the current best model, and `self`, a frozen copy of the agent
+that is replaced by its newest version at every validation (opponent models play a random valid action 5% of the
+time, for variety). The new model then plays the current best head to head on the 100 test seeds, sides alternating,
+and is promoted only if it scores more than 55% there (the best model scores 55% against itself) and loses at most 3
+points of mean win rate against the scripted opponents. `--time-cost` changes r_time, one of the configurable
+reward parameters of SRS Table 10; the default stays the config value (-0.01). The rules and the reward formula are
+unchanged.
 `tests.yml` runs the JS tests on every push.
 
 ## Training center, orders, sound

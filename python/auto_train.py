@@ -5,6 +5,9 @@
 2. Play the candidate and the current best site model on the same unseen test seeds (20001-20100, never used in
    training, DR-05) against every scripted opponent, with one and the same forward pass for both.
 3. Promote the candidate to models/ only if its mean win rate is higher; record every round in models/history.json.
+   With --self-play the candidate starts from the current best model's weights, also trains against the current best model and against copies of itself (an
+   optional SRS extension, D-06), plays the current best head to head on the test seeds, and is promoted when it wins
+   that match-up (more than 55%: the best model scores 55% against itself, the side matters) without losing more than 3 points of mean win rate against the scripted opponents.
 
     python auto_train.py --steps 300000 --max-minutes 150
     python auto_train.py --steps 20000 --test-seeds 10 --name smoke      # a quick try
@@ -54,6 +57,7 @@ class AsglPolicy:
 
 
 def play(policy: AsglPolicy, opponent: str, seeds: list[int], turn_limit: int = 200) -> float:
+    """Score (win 1, draw 1/2) of policy; opponent may be a scripted id or 'file:<model.json>'. Sides alternate."""
     env = StrategyEnv(opponent=opponent, turn_limit=turn_limit, mode="eval")
     score = 0.0
     try:
@@ -101,6 +105,8 @@ def main() -> int:
     ap.add_argument("--test-seeds", type=int, default=100, help="test matches per opponent (at most 100)")
     ap.add_argument("--name", default=None)
     ap.add_argument("--models", default=str(MODELS))
+    ap.add_argument("--self-play", action="store_true", help="also train against the current best model and copies of itself")
+    ap.add_argument("--time-cost", type=float, default=None, help="r_time per step for training (SRS Table 10 configurable)")
     ap.add_argument("--no-collected", action="store_true", help="do not use the games collected on the site")
     a = ap.parse_args()
     models = Path(a.models)
@@ -112,6 +118,12 @@ def main() -> int:
            "--name", name, "--no-export", "--eval-matches", "20"]
     if a.max_minutes:
         cmd += ["--max-minutes", str(a.max_minutes)]
+    best_file = current_best(models)
+    if a.self_play and best_file:
+        cmd[cmd.index("--opponent") + 1] = f"{a.opponents},file:{best_file.resolve()}"
+        cmd += ["--self-play", str(best_file.resolve()), "--init-from", str(best_file.resolve())]   # improve the champion
+    if a.time_cost is not None:
+        cmd += ["--time-cost", str(a.time_cost)]
     # experience from the games collected on the site (tools/pull-games.mjs -> data/games/) goes into the replay buffer first
     if not a.no_collected:
         trans = HERE / "runs" / "collected-transitions.json"
@@ -131,12 +143,18 @@ def main() -> int:
     tmp = run / "candidate"
     cand_file = export(str(run / "best_model.zip"), f"SB3 {name}", {"opponent": a.opponents}, models=tmp)
     cand = scorecard(AsglPolicy(cand_file), seeds)
-    best_file = current_best(models)
     best = scorecard(AsglPolicy(best_file), seeds) if best_file else None
+    h2h = play(AsglPolicy(cand_file), f"file:{best_file.resolve()}", seeds) if best_file else None
 
-    promoted = best is None or cand["mean"] > best["mean"]
+    if best is None:
+        promoted = True
+    elif a.self_play:
+        promoted = h2h > 0.55 and cand["mean"] >= best["mean"] - 0.03     # the best model scores 0.55 against itself
+    else:
+        promoted = cand["mean"] > best["mean"]
     record = {"at": datetime.now(timezone.utc).isoformat(), "name": name, "steps": a.steps, "opponents": a.opponents,
-              "candidate": cand, "best": {"file": best_file.name, **best} if best else None, "promoted": promoted}
+              "selfPlay": a.self_play, "timeCost": a.time_cost, "candidate": cand, "headToHead": h2h,
+              "best": {"file": best_file.name, **best} if best else None, "promoted": promoted}
     if promoted:
         lo, hi = wilson(cand["mean"], len(seeds) * len(OPPONENTS))
         f = export(str(run / "best_model.zip"), f"SB3 {name}",
@@ -154,9 +172,10 @@ def main() -> int:
 
     pct = lambda x: f"{x:.0%}"
     rows = [f"| {o} | {pct(cand['perOpponent'][o])} | {pct(best['perOpponent'][o]) if best else '-'} |" for o in OPPONENTS]
-    summary([f"## Training round {name}", f"{a.steps:,} steps against {a.opponents}; {len(seeds)} unseen test matches per opponent.",
+    summary([f"## Training round {name}", f"{a.steps:,} steps against {a.opponents}{' + self-play' if a.self_play else ''}; {len(seeds)} unseen test matches per opponent.",
              "", "| opponent | new model | current best |", "|---|---|---|", *rows,
              f"| **mean** | **{pct(cand['mean'])}** | **{pct(best['mean']) if best else '-'}** |", "",
+             f"Head to head, new model vs current best: {pct(h2h)} (win 1, draw 1/2, sides alternate)." if h2h is not None else "", "",
              f"**{'Promoted to models/ (' + record['file'] + ')' if promoted else 'Kept the current best: the new model did not win more.'}**"])
     return 0
 

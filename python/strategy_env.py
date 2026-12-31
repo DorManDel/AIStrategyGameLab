@@ -23,14 +23,20 @@ class StrategyEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, opponent: str = "random-valid", side: str | int = "alternate", turn_limit: int = 200,
-                 dynamic: bool = True, mode: str = "training", node: str = "node"):
+                 dynamic: bool = True, mode: str = "training", node: str = "node", self_path: str | None = None,
+                 opponent_eps: float = 0.0, reward: dict | None = None):
         super().__init__()
         self.observation_space = gym.spaces.Box(0.0, 1.0, (41,), np.float32)
         self.action_space = gym.spaces.Discrete(10)
         self._p = subprocess.Popen([node, str(SERVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    text=True, bufsize=1, cwd=ROOT, env={**os.environ})
-        self._call({"cmd": "init", "opponent": opponent, "side": side, "turnLimit": turn_limit,
-                    "dynamic": dynamic, "mode": mode})
+        msg = {"cmd": "init", "opponent": opponent, "side": side, "turnLimit": turn_limit, "dynamic": dynamic, "mode": mode,
+               "opponentEps": opponent_eps}
+        if self_path:
+            msg["selfPath"] = str(self_path)          # opponent 'self': a frozen copy of the agent (self-play, SRS D-06)
+        if reward:
+            msg["reward"] = reward                    # configurable reward parameters (SRS 4.5.4 Table 10)
+        self._call(msg)
         self.last_mask = np.ones(10, dtype=np.int8)
 
     def _call(self, msg: dict) -> dict:
@@ -76,6 +82,10 @@ class StrategyEnv(gym.Env):
         obs = self._obs(out)
         info = dict(out["info"], action_mask=self.last_mask)
         return obs, float(out["reward"]), bool(out["terminated"]), bool(out["truncated"]), info
+
+    def set_self(self, path: str) -> None:
+        """Replace the 'self' opponent with a newer copy of the agent."""
+        self._call({"cmd": "setSelf", "path": str(path)})
 
     def action_masks(self) -> np.ndarray:
         return self.last_mask.astype(bool)

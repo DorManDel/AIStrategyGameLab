@@ -26,7 +26,7 @@ import numpy as np
 from stable_baselines3 import DQN
 from stable_baselines3.common.callbacks import BaseCallback
 
-from export_sb3 import export
+from export_sb3 import export, load_asgl, to_asgl
 from masked_dqn import MaskedDQN
 from node_vec_env import NodeVecEnv
 from run_status import RunStatus
@@ -56,9 +56,14 @@ def wilson(p: float, n: int, z: float = 1.96) -> tuple[float, float]:
     return max(0.0, (mid - half) / (1 + z * z / n)), min(1.0, (mid + half) / (1 + z * z / n))
 
 
+def fixed_opponents(opponent: str) -> str:
+    """The pool without 'self': validation needs opponents that do not change during the run."""
+    return ",".join(o for o in opponent.split(",") if o.strip() != "self") or "random-valid"
+
+
 def evaluate(model, opponent: str, turn_limit: int, seeds: list[int]) -> float:
     """Win rate (a draw counts half) of the greedy policy, valid actions only (FR-AI-02)."""
-    env = StrategyEnv(opponent=opponent, turn_limit=turn_limit, mode="eval")
+    env = StrategyEnv(opponent=fixed_opponents(opponent), turn_limit=turn_limit, mode="eval")
     score = 0.0
     try:
         for seed in seeds:
@@ -133,6 +138,10 @@ class EvalAndKeepBest(BaseCallback):
                     "winRate": wr, "valWinRate": wr, "valN": n, "valLo": lo, "valHi": hi,
                     "turnLimit": self.a.turns, "maskTraining": self.a.mask})
         save_checkpoint(self.model, self.out, self.best, self.a)
+        if self.a.self_path:                                  # self-play: the 'self' opponent becomes this version
+            snap = self.out / "self.json"
+            snap.write_text(json.dumps(to_asgl(self.model)), encoding="utf-8")
+            self.training_env.env_method("set_self", str(snap))
         p = self.progress()
         self.status.log_eval(step=self.num_timesteps, winRate=wr, lo=lo, hi=hi, matches=n)
         self.status.update("training", winRate=wr, **p)
@@ -179,6 +188,12 @@ def parse() -> argparse.Namespace:
     ap.add_argument("--resume", action="store_true", help="continue this run if it was started before")
     ap.add_argument("--max-minutes", type=float, default=0, help="stop and keep the best model after this long (0: no limit)")
     ap.add_argument("--prefill", default=None, help="JSON of transitions from collected games (tools/games-to-transitions.mjs) put in the replay buffer first")
+    ap.add_argument("--self-play", default=None, metavar="MODEL.json",
+                    help="add the opponent 'self': starts as this model file, then a copy of the agent at every validation (SRS D-06, optional)")
+    ap.add_argument("--init-from", default=None, metavar="MODEL.json",
+                    help="start from this site model's weights instead of random ones (exploration then starts at 0.2)")
+    ap.add_argument("--opponent-eps", type=float, default=0.05, help="chance that a model opponent plays a random valid action in training")
+    ap.add_argument("--time-cost", type=float, default=None, help="r_time per step (SRS Table 10 configurable; default from the config, -0.01)")
     ap.add_argument("--no-export", action="store_true", help="keep the best model in runs/ only, not in ../models/ (auto_train.py decides)")
     a = ap.parse_args()
     a.name = a.name or f"{a.opponent}-{a.steps // 1000}k"
@@ -199,7 +214,18 @@ def main():
         vars(a).update(saved)
     keep_awake()
 
-    venv = NodeVecEnv(a.envs, TrainingSeeds, opponent=a.opponent, turn_limit=a.turns)
+    a.self_path = None
+    if a.self_play:
+        if "self" not in a.opponent.split(","):
+            a.opponent += ",self"
+        snap = out / "self.json"
+        if not snap.exists():                                 # a resumed run keeps its last copy
+            snap.write_text(Path(a.self_play).read_text(encoding="utf-8"), encoding="utf-8")
+        a.self_path = str(snap)
+    reward = {"timeCost": a.time_cost} if a.time_cost is not None else None
+    venv = NodeVecEnv(a.envs, TrainingSeeds, opponent=a.opponent, turn_limit=a.turns, self_path=a.self_path,
+                      opponent_eps=a.opponent_eps if any(o.startswith(("model:", "file:", "self")) for o in a.opponent.split(",")) else 0.0,
+                      reward=reward)
     venv.seed(a.seed)
     Algo = MaskedDQN if a.mask else DQN
     if can_resume:
@@ -213,7 +239,10 @@ def main():
         model = Algo("MlpPolicy", venv, learning_rate=1e-4, buffer_size=100_000, learning_starts=1_000, batch_size=64,
                      gamma=0.99, train_freq=TRAIN_FREQ, gradient_steps=a.envs, target_update_interval=1_000,
                      exploration_fraction=0.2, exploration_final_eps=0.05, policy_kwargs={"net_arch": [128, 128]},
-                     seed=a.seed, verbose=0, device="cpu")
+                     exploration_initial_eps=0.2 if a.init_from else 1.0, seed=a.seed, verbose=0, device="cpu")
+        if a.init_from:
+            load_asgl(model, json.loads(Path(a.init_from).read_text(encoding="utf-8")))
+            print(f"Starting from the weights of {Path(a.init_from).name}.", flush=True)
 
     if a.prefill and not can_resume:
         print(f"Replay buffer: {prefill(model, Path(a.prefill)):,} transitions from collected games.", flush=True)

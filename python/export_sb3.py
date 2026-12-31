@@ -30,6 +30,19 @@ def to_asgl(model: DQN) -> dict:
     return {"format": "asgl-mlp-v1", "layers": layers, "activation": "relu", "W": W, "b": b}
 
 
+def load_asgl(model: DQN, j: dict) -> None:
+    """The reverse of to_asgl: put a site model's weights into a DQN with the same layers (and its target network)."""
+    linears = [m for m in model.q_net.q_net if isinstance(m, torch.nn.Linear)]
+    layers = [linears[0].in_features] + [l.out_features for l in linears]
+    if j.get("layers") != layers:
+        raise ValueError(f"model layers {j.get('layers')} do not match the network {layers}")
+    with torch.no_grad():
+        for l, W, b in zip(linears, j["W"], j["b"]):
+            l.weight.copy_(torch.tensor(W, dtype=torch.float32).reshape(l.out_features, l.in_features))
+            l.bias.copy_(torch.tensor(b, dtype=torch.float32))
+    model.q_net_target.load_state_dict(model.q_net.state_dict())
+
+
 def export(zip_path: str, name: str, meta: dict | None = None, models: Path = MODELS) -> Path:
     model = DQN.load(zip_path, device="cpu")
     j = to_asgl(model)

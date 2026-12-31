@@ -16,6 +16,13 @@ on:
       opponents:
         description: "opponents, comma-separated (each match draws one)"
         default: "random-valid,rush,turtle"
+      self_play:
+        description: "self-play: start from the best model, train also against it and copies of itself (SRS D-06, optional)"
+        type: boolean
+        default: true
+      time_cost:
+        description: "r_time per step (SRS Table 10 configurable); empty: the config value, -0.01"
+        default: ""
 permissions:
   contents: write
 concurrency:
@@ -52,6 +59,8 @@ jobs:
           --max-minutes "${{ inputs.minutes || '150' }}"
           --opponents "${{ inputs.opponents || 'random-valid,rush,turtle' }}"
           --envs 4
+          ${{ (github.event_name == 'schedule' || inputs.self_play) && '--self-play' || '' }}
+          ${{ inputs.time_cost && format('--time-cost {0}', inputs.time_cost) || '' }}
       - name: Commit the results
         run: |
           git config user.name "github-actions[bot]"
