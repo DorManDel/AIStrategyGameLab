@@ -156,6 +156,41 @@
     }
    },
    "promoted": false
+  },
+  {
+   "at": "2027-01-02T07:49:00.877471+00:00",
+   "name": "auto-20270102-0713",
+   "steps": 1500000,
+   "opponents": "random-valid,rush,turtle,warlord,warlord-evo",
+   "selfPlay": true,
+   "timeCost": null,
+   "candidate": {
+    "perOpponent": {
+     "random-valid": 0.98,
+     "rush": 1.0,
+     "turtle": 0.99
+    },
+    "mean": 0.9899999999999999,
+    "matchesPerOpponent": 100,
+    "extra": {
+     "warlord": 0.99
+    }
+   },
+   "headToHead": 0.25,
+   "best": {
+    "file": "sb3-rv-1m.json",
+    "perOpponent": {
+     "random-valid": 0.97,
+     "rush": 1.0,
+     "turtle": 0.97
+    },
+    "mean": 0.98,
+    "matchesPerOpponent": 100,
+    "extra": {
+     "warlord": 1.0
+    }
+   },
+   "promoted": false
   }
  ]
 }
